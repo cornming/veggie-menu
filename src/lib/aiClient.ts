@@ -1,5 +1,6 @@
 import {
   AiBatchResponseSchema,
+  AiFridgeResponseSchema,
   AiRecipeResponseSchema,
   AiSingleDishResponseSchema,
 } from './schemas';
@@ -7,8 +8,12 @@ import { DIET_RULES, MEAL_LABELS } from './dietRules';
 import { VEGETARIAN_DIET_GUIDELINES } from './healthGuidelines';
 import type {
   AiConfig,
+  DietType,
   Dish,
   DishRecipe,
+  FridgeMenuResult,
+  FridgeScope,
+  FridgeStrictMode,
   MealType,
   MenuDay,
   MenuSettings,
@@ -433,4 +438,144 @@ ${dish.desc ? `菜色說明：${dish.desc}` : ''}
     }
   }
   throw lastError instanceof Error ? lastError : new Error('產生食譜失敗');
+}
+
+export interface GenerateFridgeMenuParams {
+  ingredients: string[];
+  dietType: DietType;
+  scope: FridgeScope;
+  mealType: MealType;
+  servings: number;
+  timeLimit: number;
+  strictMode: FridgeStrictMode;
+  prompt: string;
+}
+
+export async function generateFridgeMenu(
+  config: AiConfig,
+  params: GenerateFridgeMenuParams,
+): Promise<FridgeMenuResult> {
+  const meals: MealType[] =
+    params.scope === 'single_meal' ? [params.mealType] : ['breakfast', 'lunch', 'dinner'];
+  const totalDays = params.scope === 'three_days' ? 3 : 1;
+
+  const settings: MenuSettings = {
+    dietType: params.dietType,
+    meals,
+    servings: params.servings,
+    avoid: [],
+    prompt: params.prompt.trim(),
+    timeLimit: params.timeLimit,
+    budget: 'normal',
+    goals: [],
+    dishesPerMeal: 'auto',
+  };
+
+  const systemPrompt = buildDietAndHealthSystemPrompt(settings);
+  const strictText =
+    params.strictMode === 'fridge_only'
+      ? '盡量只使用「冰箱現有食材」加上台灣家庭常備基本調味料（鹽、糖、醬油、食用油、白胡椒、香油等，且須符合所選素食類型），不要額外要求買新主菜食材。'
+      : '以「冰箱現有食材」為主軸，若有需要可建議少量補買 1–2 樣平價配料來提升均衡度。';
+
+  const scopeText =
+    params.scope === 'single_meal'
+      ? `規劃「這一餐（${MEAL_LABELS[params.mealType]}）」共 1 天、1 餐，包含 2–4 道菜，並且每一道菜都必須直接附帶詳細的 recipe（timeMinutes 與分步驟 steps）。`
+      : `規劃共 ${totalDays} 天（每天包含 ${meals.map((m) => `${m}(${MEAL_LABELS[m]})`).join('、')}），將冰箱食材妥善分配運用。`;
+
+  const recipeShape =
+    params.scope === 'single_meal'
+      ? `,
+              "recipe": {
+                "servings": ${params.servings},
+                "timeMinutes": 15,
+                "steps": ["步驟1（含實際用量與火候）", "步驟2", "步驟3"]
+              }`
+      : '';
+
+  const userPrompt = `使用者冰箱裡現有食材如下：
+${params.ingredients.map((item) => `- ${item}`).join('\n')}
+
+規劃需求：
+- ${scopeText}
+- 食材規則：${strictText}
+- 用餐人數：${params.servings} 人份
+- 料理時間：${params.timeLimit > 0 ? `每餐盡量 ${params.timeLimit} 分鐘內` : '不限'}
+${params.prompt.trim() ? `- 補充需求：${params.prompt.trim()}` : ''}
+
+請嚴格輸出純 JSON：
+{
+  "usedIngredients": ["實際用到的冰箱食材1", "實際用到的冰箱食材2"],
+  "extraIngredients": ["建議搭配的常備調味或少量補買項目"],
+  "days": [
+    {
+      "dayIndex": 1,
+      "meals": [
+        {
+          "type": "${meals[0]}",
+          "dishes": [
+            {
+              "name": "菜名",
+              "desc": "一句簡短說明",
+              "ingredients": ["板豆腐 1塊", "高麗菜 200g"]${recipeShape}
+            }
+          ]
+        }
+      ],
+      "tip": "今日小建議（1–2 句，必須符合「${DIET_RULES[params.dietType].label}」）"
+    }
+  ],
+  "summary": "2–3 句冰箱清庫存總結與營養搭配提醒"
+}`;
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const raw = await callChatCompletion(
+        config,
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        true,
+      );
+      const parsed = AiFridgeResponseSchema.parse(JSON.parse(extractJsonText(raw)));
+      const days: MenuDay[] = parsed.days.map((d, idx) => ({
+        dayIndex: idx + 1,
+        meals: d.meals.map((m) => ({
+          type: m.type,
+          dishes: m.dishes.map((dish) => ({
+            id: makeDishId(),
+            name: dish.name.trim(),
+            desc: dish.desc.trim(),
+            ingredients: dish.ingredients.map((s) => s.trim()).filter(Boolean),
+            recipe: dish.recipe
+              ? {
+                  servings: dish.recipe.servings ?? params.servings,
+                  timeMinutes: dish.recipe.timeMinutes,
+                  steps: dish.recipe.steps.map((s) => s.trim()).filter(Boolean),
+                }
+              : undefined,
+          })),
+        })),
+        tip: d.tip.trim(),
+      }));
+
+      return {
+        usedIngredients: parsed.usedIngredients.map((s) => s.trim()).filter(Boolean),
+        extraIngredients: parsed.extraIngredients.map((s) => s.trim()).filter(Boolean),
+        menu: {
+          version: 1,
+          settings,
+          days,
+          summary: parsed.summary.trim(),
+        },
+      };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError instanceof Error
+    ? new Error(`冰箱菜單生成或解析失敗：${lastError.message}`)
+    : new Error('冰箱菜單生成失敗');
 }

@@ -4,6 +4,8 @@ import type {
   AiConfig,
   BudgetLevel,
   DietType,
+  FridgeScope,
+  FridgeStrictMode,
   LocalMenuRecord,
   MealType,
   MenuData,
@@ -19,7 +21,19 @@ const KEYS = {
   theme: 'vm_theme_v1',
   shoppingChecked: 'vm_shopping_checked_v1',
   lastMenuSettings: 'vm_last_menu_settings_v1',
+  fridgeDraft: 'vm_fridge_draft_v1',
 };
+
+export interface FridgeDraft {
+  ingredients: string[];
+  dietType: DietType;
+  scope: FridgeScope;
+  mealType: MealType;
+  servings: number;
+  timeLimit: number;
+  strictMode: FridgeStrictMode;
+  prompt: string;
+}
 
 export interface MenuFormDraft {
   rangePreset: '1' | '7' | '30' | 'custom';
@@ -266,6 +280,33 @@ export function saveLastMenuFormDraft(draft: MenuFormDraft): void {
 export function clearLastMenuFormDraft(): void {
   try {
     localStorage.removeItem(KEYS.lastMenuSettings);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadFridgeDraft(): Partial<FridgeDraft> | null {
+  try {
+    const raw = localStorage.getItem(KEYS.fridgeDraft);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Partial<FridgeDraft>) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveFridgeDraft(draft: FridgeDraft): void {
+  try {
+    localStorage.setItem(KEYS.fridgeDraft, JSON.stringify(draft));
+  } catch {
+    // ignore
+  }
+}
+
+export function clearFridgeDraft(): void {
+  try {
+    localStorage.removeItem(KEYS.fridgeDraft);
   } catch {
     // ignore
   }

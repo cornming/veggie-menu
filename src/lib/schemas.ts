@@ -96,3 +96,30 @@ export const AiRecipeResponseSchema = z.object({
   timeMinutes: z.number().int().min(1).max(480),
   steps: z.array(z.string().min(1)).min(1),
 });
+
+export const AiFridgeResponseSchema = z.object({
+  usedIngredients: z.array(z.string().min(1)).default([]),
+  extraIngredients: z.array(z.string().min(1)).default([]),
+  days: z
+    .array(
+      z.object({
+        dayIndex: z.number().int().min(1),
+        meals: z.array(
+          z.object({
+            type: MealTypeSchema,
+            dishes: z.array(
+              z.object({
+                name: z.string().min(1),
+                desc: z.string().default(''),
+                ingredients: z.array(z.string().min(1)).default([]),
+                recipe: AiRecipeResponseSchema.optional(),
+              }),
+            ),
+          }),
+        ),
+        tip: z.string().default(''),
+      }),
+    )
+    .min(1),
+  summary: z.string().default(''),
+});

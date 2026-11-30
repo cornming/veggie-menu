@@ -47,6 +47,8 @@ export function DishCard({
 }: DishCardProps) {
   const [showRecipe, setShowRecipe] = useState(false);
   const [loadingRecipe, setLoadingRecipe] = useState(false);
+  const [recipeStepMode, setRecipeStepMode] = useState<'all' | 'step'>('all');
+  const [recipeStepIndex, setRecipeStepIndex] = useState(0);
   const [showDiscuss, setShowDiscuss] = useState(false);
   const [noteInput, setNoteInput] = useState(dish.note ?? '');
   const [discussNick, setDiscussNick] = useState('');
@@ -76,6 +78,7 @@ export function DishCard({
 
   const handleToggleRecipe = async () => {
     if (dish.recipe) {
+      setRecipeStepIndex(0);
       setShowRecipe((v) => !v);
       return;
     }
@@ -84,6 +87,7 @@ export function DishCard({
     setLoadingRecipe(true);
     try {
       await onFetchRecipe();
+      setRecipeStepIndex(0);
       setShowRecipe(true);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : '取得做法失敗');
@@ -296,16 +300,82 @@ export function DishCard({
       {showRecipe && dish.recipe && (
         <div className="card-soft stack-sm" style={{ marginTop: '0.25rem' }}>
           <div className="row-between">
-            <strong>詳細做法（{dish.recipe.servings} 人份）</strong>
-            <span className="badge">約 {dish.recipe.timeMinutes} 分鐘</span>
+            <div className="row-wrap">
+              <strong>詳細做法（{dish.recipe.servings} 人份）</strong>
+              <span className="badge">約 {dish.recipe.timeMinutes} 分鐘</span>
+            </div>
+            <div className="pill-group no-print" style={{ gap: '0.3rem' }}>
+              <button
+                type="button"
+                className={`pill ${recipeStepMode === 'all' ? 'selected' : ''}`}
+                style={{ padding: '0.2rem 0.6rem', fontSize: '0.78rem' }}
+                onClick={() => setRecipeStepMode('all')}
+              >
+                全部步驟
+              </button>
+              <button
+                type="button"
+                className={`pill ${recipeStepMode === 'step' ? 'selected' : ''}`}
+                style={{ padding: '0.2rem 0.6rem', fontSize: '0.78rem' }}
+                onClick={() => {
+                  setRecipeStepIndex(0);
+                  setRecipeStepMode('step');
+                }}
+              >
+                分步驟檢視
+              </button>
+            </div>
           </div>
-          <ol style={{ margin: 0, paddingLeft: '1.2rem' }}>
-            {dish.recipe.steps.map((step, idx) => (
-              <li key={idx} style={{ fontSize: '0.88rem', marginBottom: '0.2rem' }}>
-                {step}
-              </li>
-            ))}
-          </ol>
+
+          {recipeStepMode === 'all' ? (
+            <ol style={{ margin: 0, paddingLeft: '1.2rem' }}>
+              {dish.recipe.steps.map((step, idx) => (
+                <li key={idx} style={{ fontSize: '0.88rem', marginBottom: '0.2rem' }}>
+                  {step}
+                </li>
+              ))}
+            </ol>
+          ) : (
+            (() => {
+              const steps = dish.recipe.steps;
+              const safeIdx = Math.max(0, Math.min(steps.length - 1, recipeStepIndex));
+              const pct = Math.round(((safeIdx + 1) / steps.length) * 100);
+              return (
+                <div className="step-recipe-box stack-sm">
+                  <div className="row-between">
+                    <span className="badge badge-accent">
+                      步驟 {safeIdx + 1} / {steps.length}
+                    </span>
+                    <span className="help-text">{pct}%</span>
+                  </div>
+                  <div className="step-progress-track">
+                    <div className="step-progress-fill" style={{ width: `${pct}%` }} />
+                  </div>
+                  <p style={{ margin: '0.35rem 0', fontSize: '1.04rem', fontWeight: 500, lineHeight: 1.7 }}>
+                    {steps[safeIdx]}
+                  </p>
+                  <div className="row-between no-print">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={safeIdx <= 0}
+                      onClick={() => setRecipeStepIndex((i) => Math.max(0, i - 1))}
+                    >
+                      ← 上一步
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={safeIdx >= steps.length - 1}
+                      onClick={() => setRecipeStepIndex((i) => Math.min(steps.length - 1, i + 1))}
+                    >
+                      下一步 →
+                    </button>
+                  </div>
+                </div>
+              );
+            })()
+          )}
         </div>
       )}
 

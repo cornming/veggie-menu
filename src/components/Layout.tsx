@@ -1,5 +1,5 @@
 import { Link, NavLink } from 'react-router-dom';
-import { BookOpen, Leaf, Moon, Settings, Sun, UtensilsCrossed } from 'lucide-react';
+import { BookOpen, Leaf, Moon, Refrigerator, Settings, Sun, UtensilsCrossed } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { loadTheme, saveTheme } from '../lib/storage';
 
@@ -29,6 +29,10 @@ export function Layout({ children }: { children: ReactNode }) {
               <UtensilsCrossed size={16} />
               我的菜單
             </NavLink>
+            <NavLink to="/fridge" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+              <Refrigerator size={16} />
+              冰箱清庫存
+            </NavLink>
             <NavLink to="/board" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
               <BookOpen size={16} />
               菜單分享佈告欄
@@ -57,6 +61,10 @@ export function Layout({ children }: { children: ReactNode }) {
         <NavLink to="/" end className={({ isActive }) => (isActive ? 'active' : '')}>
           <UtensilsCrossed size={18} />
           <span>我的菜單</span>
+        </NavLink>
+        <NavLink to="/fridge" className={({ isActive }) => (isActive ? 'active' : '')}>
+          <Refrigerator size={18} />
+          <span>冰箱清庫存</span>
         </NavLink>
         <NavLink to="/board" className={({ isActive }) => (isActive ? 'active' : '')}>
           <BookOpen size={18} />

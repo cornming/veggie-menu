@@ -69,3 +69,12 @@ export interface BoardComment {
   report_count: number;
   created_at: string;
 }
+
+export type FridgeScope = 'single_meal' | 'one_day' | 'three_days';
+export type FridgeStrictMode = 'fridge_only' | 'allow_extra';
+
+export interface FridgeMenuResult {
+  usedIngredients: string[];
+  extraIngredients: string[];
+  menu: MenuData;
+}
