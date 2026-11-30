@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
   BookmarkPlus,
+  Camera,
+  ImagePlus,
   Plus,
   Refrigerator,
   Sparkles,
@@ -14,9 +16,11 @@ import { DayCard } from '../components/DayCard';
 import {
   generateDishRecipe,
   generateFridgeMenu,
+  recognizeFridgeIngredients,
   regenerateDish,
 } from '../lib/aiClient';
 import { DIET_RULES, MEAL_LABELS } from '../lib/dietRules';
+import { compressImageToDataUrl } from '../lib/imageUtils';
 import {
   clearFridgeDraft,
   createLocalMenuRecord,
@@ -87,6 +91,11 @@ export function FridgePage() {
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<FridgeMenuResult | null>(null);
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [recognizing, setRecognizing] = useState(false);
+  const [visionStatus, setVisionStatus] = useState('');
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
 
   const aiConfig = loadAiConfig();
   const hasAiKey = Boolean(
@@ -137,7 +146,71 @@ export function FridgePage() {
 
   const handleClearIngredients = () => {
     setIngredients([]);
+    setVisionStatus('');
     clearFridgeDraft();
+  };
+
+  const handlePhotoFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (fileList.length === 0) return;
+
+    setError('');
+    setVisionStatus('');
+    const remainingSlots = Math.max(0, 3 - photos.length);
+    if (remainingSlots === 0) {
+      setError('最多可同時上傳 3 張照片，請先移除部分縮圖再加入。');
+      return;
+    }
+
+    try {
+      const selected = fileList.slice(0, remainingSlots);
+      const compressed = await Promise.all(
+        selected.map((file) => compressImageToDataUrl(file)),
+      );
+      setPhotos((prev) => [...prev, ...compressed].slice(0, 3));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '處理照片失敗');
+    }
+  };
+
+  const handleRecognizePhotos = async () => {
+    if (photos.length === 0) return;
+    const currentConfig = loadAiConfig();
+    if (
+      !currentConfig.apiKey.trim() &&
+      !currentConfig.baseUrl.includes('localhost') &&
+      !currentConfig.baseUrl.includes('127.0.0.1')
+    ) {
+      setError('請先至「AI 設定」填入支援圖片辨識的 API Key（例如 Gemini 或 GPT-4.1）。');
+      return;
+    }
+
+    setError('');
+    setVisionStatus('');
+    setRecognizing(true);
+    try {
+      const res = await recognizeFridgeIngredients(currentConfig, photos);
+      if (res.ingredients.length === 0) {
+        setVisionStatus(res.note || '照片中沒有辨識出明確食材，您可以直接從下方點選或手動輸入。');
+        return;
+      }
+      setIngredients((prev) => {
+        const next = [...prev];
+        for (const item of res.ingredients) {
+          if (!next.includes(item)) next.push(item);
+        }
+        return next;
+      });
+      const noteText = res.note ? `（${res.note}）` : '';
+      setVisionStatus(
+        `已從照片辨識並加入 ${res.ingredients.length} 項食材${noteText}，可在下方點擊移除或手動微調。`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '辨識冰箱照片失敗');
+    } finally {
+      setRecognizing(false);
+    }
   };
 
   const handleGenerate = async () => {
@@ -407,6 +480,124 @@ export function FridgePage() {
                 <Trash2 size={14} /> 清空清單
               </button>
             )}
+          </div>
+
+          {/* 拍照／上傳冰箱照片辨識 */}
+          <div className="card-soft stack-sm">
+            <div className="row-between">
+              <div>
+                <strong>拍冰箱照片，AI 幫你先辨識個七七八八</strong>
+                <div className="help-text">
+                  拍 1–3 張冰箱冷藏／蔬果層照片，AI 辨識後會自動填入下方清單，再讓你微調增刪。
+                </div>
+              </div>
+              <div className="row-wrap">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={recognizing || photos.length >= 3}
+                  onClick={() => cameraInputRef.current?.click()}
+                >
+                  <Camera size={15} /> 開啟相機拍照
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={recognizing || photos.length >= 3}
+                  onClick={() => galleryInputRef.current?.click()}
+                >
+                  <ImagePlus size={15} /> 選擇照片（最多 3 張）
+                </button>
+                <input
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  style={{ display: 'none' }}
+                  onChange={handlePhotoFiles}
+                />
+                <input
+                  ref={galleryInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  style={{ display: 'none' }}
+                  onChange={handlePhotoFiles}
+                />
+              </div>
+            </div>
+
+            {photos.length > 0 && (
+              <div className="stack-sm">
+                <div className="row-wrap" style={{ gap: '0.65rem' }}>
+                  {photos.map((src, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        position: 'relative',
+                        width: '92px',
+                        height: '92px',
+                        borderRadius: '10px',
+                        overflow: 'hidden',
+                        border: '1px solid var(--border)',
+                      }}
+                    >
+                      <img
+                        src={src}
+                        alt={`冰箱照片 ${idx + 1}`}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      />
+                      <button
+                        type="button"
+                        aria-label={`移除照片 ${idx + 1}`}
+                        onClick={() =>
+                          setPhotos((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        style={{
+                          position: 'absolute',
+                          top: '4px',
+                          right: '4px',
+                          width: '22px',
+                          height: '22px',
+                          borderRadius: '999px',
+                          border: 'none',
+                          background: 'rgba(0,0,0,0.65)',
+                          color: '#fff',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="row-wrap">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={recognizing}
+                    onClick={handleRecognizePhotos}
+                  >
+                    <Sparkles size={15} />
+                    {recognizing ? 'AI 辨識照片中…' : `AI 辨識照片食材（${photos.length} 張）`}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={recognizing}
+                    onClick={() => setPhotos([])}
+                  >
+                    清除照片
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {visionStatus && <div className="alert alert-success">{visionStatus}</div>}
           </div>
 
           <form className="row-wrap" onSubmit={handleAddCustom}>

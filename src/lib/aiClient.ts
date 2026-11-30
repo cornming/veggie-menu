@@ -1,6 +1,7 @@
 import {
   AiBatchResponseSchema,
   AiFridgeResponseSchema,
+  AiFridgeVisionResponseSchema,
   AiRecipeResponseSchema,
   AiSingleDishResponseSchema,
 } from './schemas';
@@ -72,9 +73,13 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   model: AI_PRESETS[0].suggestedModel,
 };
 
+type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string; detail?: 'auto' | 'low' | 'high' } };
+
 interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
-  content: string;
+  content: string | ChatContentPart[];
 }
 
 function normalizeBaseUrl(url: string): string {
@@ -170,6 +175,14 @@ export async function callChatCompletion(
   }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
+    if (
+      res.status === 400 &&
+      /image|vision|multimodal|content/i.test(errText)
+    ) {
+      throw new Error(
+        '目前設定的模型可能不支援圖片辨識（HTTP 400），建議到「AI 設定」改用支援視覺的模型（如 gpt-4.1、gpt-4o-mini 或 gemini-2.5-flash）。',
+      );
+    }
     throw new Error(`AI 服務回應錯誤（HTTP ${res.status}）：${errText.slice(0, 200)}`);
   }
 
@@ -578,4 +591,61 @@ ${params.prompt.trim() ? `- 補充需求：${params.prompt.trim()}` : ''}
   throw lastError instanceof Error
     ? new Error(`冰箱菜單生成或解析失敗：${lastError.message}`)
     : new Error('冰箱菜單生成失敗');
+}
+
+export async function recognizeFridgeIngredients(
+  config: AiConfig,
+  imageDataUrls: string[],
+): Promise<{ ingredients: string[]; note: string }> {
+  if (imageDataUrls.length === 0) {
+    throw new Error('請先拍照或選擇至少 1 張冰箱照片。');
+  }
+
+  const systemPrompt = `你是台灣家庭食材辨識小幫手，請全程使用正體中文（台灣常用食材名稱）。
+請仔細觀察使用者上傳的冰箱或食材照片，列出所有看得出來的食材，並盡量估算大約數量或份量（例如「高麗菜 半顆」、「雞蛋 6顆」、「板豆腐 1盒」、「青蔥 1把」）。
+看不清楚或裝在不透明容器／保鮮盒裡的內容不要硬猜，請在 note 欄位提醒使用者自行確認補填。
+請只回傳純 JSON，格式如下：
+{
+  "ingredients": ["食材1 大約數量", "食材2 大約數量"],
+  "note": "簡短一句補充說明（例如哪些角落較暗或盒裝物建議手動微調）"
+}`;
+
+  const userContent: ChatContentPart[] = [
+    {
+      type: 'text',
+      text: `請辨識這 ${imageDataUrls.length} 張冰箱／食材照片中的主要食材與大約數量，回傳純 JSON。`,
+    },
+    ...imageDataUrls.map((url) => ({
+      type: 'image_url' as const,
+      image_url: { url, detail: 'auto' as const },
+    })),
+  ];
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const raw = await callChatCompletion(
+        config,
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userContent },
+        ],
+        true,
+      );
+      const parsed = AiFridgeVisionResponseSchema.parse(JSON.parse(extractJsonText(raw)));
+      const unique = Array.from(
+        new Set(parsed.ingredients.map((s) => s.trim()).filter(Boolean)),
+      );
+      return {
+        ingredients: unique,
+        note: parsed.note.trim(),
+      };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError instanceof Error
+    ? new Error(`冰箱照片辨識失敗：${lastError.message}`)
+    : new Error('冰箱照片辨識失敗');
 }

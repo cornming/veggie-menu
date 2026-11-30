@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { generateFridgeMenu } from '../aiClient';
-import { AiFridgeResponseSchema } from '../schemas';
+import { generateFridgeMenu, recognizeFridgeIngredients } from '../aiClient';
+import { AiFridgeResponseSchema, AiFridgeVisionResponseSchema } from '../schemas';
 
 describe('fridge menu planner', () => {
   afterEach(() => {
@@ -135,5 +135,57 @@ describe('fridge menu planner', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(result.usedIngredients).toEqual(['板豆腐', '高麗菜']);
     expect(result.menu.days[0].meals[0].dishes[0].recipe?.steps).toEqual(['切塊', '下鍋煎香']);
+  });
+
+  it('validates AiFridgeVisionResponseSchema and sends multimodal image_url payload', async () => {
+    const schemaCheck = AiFridgeVisionResponseSchema.safeParse({
+      ingredients: ['高麗菜 半顆', '雞蛋 6顆'],
+      note: '右下角保鮮盒較暗建議自行確認',
+    });
+    expect(schemaCheck.success).toBe(true);
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                ingredients: ['高麗菜 半顆', '板豆腐 1盒', '高麗菜 半顆'],
+                note: '蔬菜皆很新鮮',
+              }),
+            },
+          },
+        ],
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await recognizeFridgeIngredients(
+      {
+        presetId: 'azure',
+        baseUrl: 'https://demo.openai.azure.com/openai/v1',
+        apiKey: 'secret-key',
+        model: 'gpt-4.1',
+      },
+      ['data:image/jpeg;base64,ZmFrZQ=='],
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const body = JSON.parse(String(init.body)) as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
+    const userContent = body.messages[1].content as Array<{
+      type: string;
+      image_url?: { url: string };
+    }>;
+    expect(userContent[1]).toEqual({
+      type: 'image_url',
+      image_url: { url: 'data:image/jpeg;base64,ZmFrZQ==', detail: 'auto' },
+    });
+    expect(result.ingredients).toEqual(['高麗菜 半顆', '板豆腐 1盒']);
+    expect(result.note).toBe('蔬菜皆很新鮮');
   });
 });

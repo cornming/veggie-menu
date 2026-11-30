@@ -123,3 +123,8 @@ export const AiFridgeResponseSchema = z.object({
     .min(1),
   summary: z.string().default(''),
 });
+
+export const AiFridgeVisionResponseSchema = z.object({
+  ingredients: z.array(z.string().min(1)).default([]),
+  note: z.string().default(''),
+});
