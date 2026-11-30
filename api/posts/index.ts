@@ -1,5 +1,5 @@
 import type { Context } from '@netlify/functions';
-import postsHandler from '../../netlify/functions/posts';
+import postsHandler from '../../netlify/functions/posts.js';
 
 const emptyContext = {} as Context;
 

@@ -1,7 +1,7 @@
 import type { Context } from '@netlify/functions';
 import { z } from 'zod';
-import { getSupabaseAdmin } from './_lib/supabase';
-import { extractPostIdFromSubroute, handleFunctionError, jsonResponse } from './_lib/http';
+import { getSupabaseAdmin } from './_lib/supabase.js';
+import { extractPostIdFromSubroute, handleFunctionError, jsonResponse } from './_lib/http.js';
 
 const LikeBodySchema = z.object({
   deviceId: z.string().trim().min(6).max(120),

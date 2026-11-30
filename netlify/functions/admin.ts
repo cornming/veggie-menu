@@ -1,8 +1,8 @@
 import type { Context } from '@netlify/functions';
 import { z } from 'zod';
-import { getSupabaseAdmin } from './_lib/supabase';
-import { verifyAdminPassword } from './_lib/security';
-import { extractLastPathSegment, handleFunctionError, jsonResponse } from './_lib/http';
+import { getSupabaseAdmin } from './_lib/supabase.js';
+import { verifyAdminPassword } from './_lib/security.js';
+import { extractLastPathSegment, handleFunctionError, jsonResponse } from './_lib/http.js';
 
 const AdminActionSchema = z.object({
   targetType: z.enum(['post', 'comment']),

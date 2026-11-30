@@ -1,7 +1,7 @@
 import type { Context } from '@netlify/functions';
 import { z } from 'zod';
-import { MenuDataSchema } from '../../src/lib/schemas';
-import { getSupabaseAdmin } from './_lib/supabase';
+import { MenuDataSchema } from '../../src/lib/schemas.js';
+import { getSupabaseAdmin } from './_lib/supabase.js';
 import {
   assertBodySize,
   buildSearchText,
@@ -9,8 +9,8 @@ import {
   hashIp,
   hashSecret,
   stripDatesFromMenu,
-} from './_lib/security';
-import { getClientIp, handleFunctionError, jsonResponse } from './_lib/http';
+} from './_lib/security.js';
+import { getClientIp, handleFunctionError, jsonResponse } from './_lib/http.js';
 
 const CreatePostSchema = z.object({
   nickname: z.string().trim().min(1, '請填寫暱稱').max(30, '暱稱最多 30 字'),

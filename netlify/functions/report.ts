@@ -1,8 +1,8 @@
 import type { Context } from '@netlify/functions';
 import { z } from 'zod';
-import { getSupabaseAdmin } from './_lib/supabase';
-import { REPORT_HIDE_THRESHOLD } from './_lib/security';
-import { handleFunctionError, jsonResponse } from './_lib/http';
+import { getSupabaseAdmin } from './_lib/supabase.js';
+import { REPORT_HIDE_THRESHOLD } from './_lib/security.js';
+import { handleFunctionError, jsonResponse } from './_lib/http.js';
 
 const ReportSchema = z.object({
   targetType: z.enum(['post', 'comment']),

@@ -1,19 +1,19 @@
 import type { Context } from '@netlify/functions';
 import { z } from 'zod';
-import { MenuDataSchema } from '../../src/lib/schemas';
-import { getSupabaseAdmin } from './_lib/supabase';
+import { MenuDataSchema } from '../../src/lib/schemas.js';
+import { getSupabaseAdmin } from './_lib/supabase.js';
 import {
   assertBodySize,
   enforceRateLimit,
   generateRandomBase64UrlId,
   hashIp,
-} from './_lib/security';
+} from './_lib/security.js';
 import {
   extractLastPathSegment,
   getClientIp,
   handleFunctionError,
   jsonResponse,
-} from './_lib/http';
+} from './_lib/http.js';
 
 const CreatePrivateLinkSchema = z.object({
   content: MenuDataSchema,

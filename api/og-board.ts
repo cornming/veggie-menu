@@ -1,4 +1,4 @@
-import { getSupabaseAdmin } from '../netlify/functions/_lib/supabase';
+import { getSupabaseAdmin } from '../netlify/functions/_lib/supabase.js';
 
 const DIET_LABELS: Record<string, string> = {
   vegan: '全素（純素）',

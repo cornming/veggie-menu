@@ -1,6 +1,6 @@
 import type { Context } from '@netlify/functions';
-import { MissingEnvError } from './supabase';
-import { PayloadTooLargeError, RateLimitError } from './security';
+import { MissingEnvError } from './supabase.js';
+import { PayloadTooLargeError, RateLimitError } from './security.js';
 
 export function jsonResponse(status: number, data: unknown): Response {
   return new Response(JSON.stringify(data), {

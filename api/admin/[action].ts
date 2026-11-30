@@ -1,5 +1,5 @@
 import type { Context } from '@netlify/functions';
-import adminHandler from '../../netlify/functions/admin';
+import adminHandler from '../../netlify/functions/admin.js';
 
 const emptyContext = {} as Context;
 

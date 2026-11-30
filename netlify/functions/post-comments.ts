@@ -1,18 +1,18 @@
 import type { Context } from '@netlify/functions';
 import { z } from 'zod';
-import { getSupabaseAdmin } from './_lib/supabase';
+import { getSupabaseAdmin } from './_lib/supabase.js';
 import {
   enforceRateLimit,
   generateRandomBase64UrlId,
   hashIp,
   hashSecret,
-} from './_lib/security';
+} from './_lib/security.js';
 import {
   extractPostIdFromSubroute,
   getClientIp,
   handleFunctionError,
   jsonResponse,
-} from './_lib/http';
+} from './_lib/http.js';
 
 const CreateCommentSchema = z.object({
   nickname: z.string().trim().min(1, '請填寫暱稱').max(30),

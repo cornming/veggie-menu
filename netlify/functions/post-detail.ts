@@ -1,8 +1,8 @@
 import type { Context } from '@netlify/functions';
 import { z } from 'zod';
-import { getSupabaseAdmin } from './_lib/supabase';
-import { buildSearchText, verifySecret } from './_lib/security';
-import { extractLastPathSegment, handleFunctionError, jsonResponse } from './_lib/http';
+import { getSupabaseAdmin } from './_lib/supabase.js';
+import { buildSearchText, verifySecret } from './_lib/security.js';
+import { extractLastPathSegment, handleFunctionError, jsonResponse } from './_lib/http.js';
 
 const UpdatePostSchema = z.object({
   managePassword: z.string().min(1, '請輸入管理密碼'),
