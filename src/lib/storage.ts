@@ -20,6 +20,7 @@ const KEYS = {
   commentTokens: 'vm_comment_tokens_v1',
   theme: 'vm_theme_v1',
   shoppingChecked: 'vm_shopping_checked_v1',
+  shoppingPrices: 'vm_shopping_prices_v1',
   lastMenuSettings: 'vm_last_menu_settings_v1',
   fridgeDraft: 'vm_fridge_draft_v1',
 };
@@ -253,6 +254,25 @@ export function saveShoppingChecked(menuId: string, checked: Record<string, bool
     const all = JSON.parse(localStorage.getItem(KEYS.shoppingChecked) || '{}');
     all[menuId] = checked;
     localStorage.setItem(KEYS.shoppingChecked, JSON.stringify(all));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadShoppingPrices(menuId: string): Record<string, string> {
+  try {
+    const all = JSON.parse(localStorage.getItem(KEYS.shoppingPrices) || '{}');
+    return all[menuId] && typeof all[menuId] === 'object' ? all[menuId] : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveShoppingPrices(menuId: string, prices: Record<string, string>): void {
+  try {
+    const all = JSON.parse(localStorage.getItem(KEYS.shoppingPrices) || '{}');
+    all[menuId] = prices;
+    localStorage.setItem(KEYS.shoppingPrices, JSON.stringify(all));
   } catch {
     // ignore
   }

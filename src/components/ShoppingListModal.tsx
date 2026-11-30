@@ -1,7 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Check, Copy, ShoppingBasket, X } from 'lucide-react';
-import { buildWeeklyShoppingList } from '../lib/shoppingList';
-import { loadShoppingChecked, saveShoppingChecked } from '../lib/storage';
+import { buildDailyShoppingList, buildWeeklyShoppingList } from '../lib/shoppingList';
+import {
+  loadShoppingChecked,
+  loadShoppingPrices,
+  saveShoppingChecked,
+  saveShoppingPrices,
+} from '../lib/storage';
 import type { MenuDay } from '../lib/types';
 
 interface ShoppingListModalProps {
@@ -10,12 +15,71 @@ interface ShoppingListModalProps {
   onClose: () => void;
 }
 
+function parsePrice(raw: string | undefined): number {
+  if (!raw) return 0;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function formatMoney(n: number): string {
+  const rounded = Math.round(n * 10) / 10;
+  return rounded.toLocaleString('zh-TW');
+}
+
 export function ShoppingListModal({ menuId, days, onClose }: ShoppingListModalProps) {
-  const groups = useMemo(() => buildWeeklyShoppingList(days), [days]);
+  const weeklyGroups = useMemo(() => buildWeeklyShoppingList(days), [days]);
+  const dailyGroups = useMemo(() => buildDailyShoppingList(days), [days]);
+
+  const [viewMode, setViewMode] = useState<'week' | 'day'>('week');
+  const [selectedDay, setSelectedDay] = useState<'all' | number>('all');
+
   const [checked, setChecked] = useState<Record<string, boolean>>(() =>
     loadShoppingChecked(menuId),
   );
+  const [prices, setPrices] = useState<Record<string, string>>(() =>
+    loadShoppingPrices(menuId),
+  );
   const [copied, setCopied] = useState(false);
+
+  const visibleGroups = useMemo(() => {
+    if (viewMode === 'week') {
+      return weeklyGroups.map((g) => ({
+        groupKey: `w${g.weekNumber}`,
+        title: `第 ${g.weekNumber} 週（${g.dayRangeLabel}）`,
+        items: g.items,
+      }));
+    }
+    const filtered =
+      selectedDay === 'all'
+        ? dailyGroups
+        : dailyGroups.filter((d) => d.dayIndex === selectedDay);
+    return filtered.map((d) => ({
+      groupKey: `d${d.dayIndex}`,
+      title: d.label,
+      items: d.items,
+    }));
+  }, [viewMode, selectedDay, weeklyGroups, dailyGroups]);
+
+  const summary = useMemo(() => {
+    let totalItems = 0;
+    let checkedItems = 0;
+    let checkedTotal = 0;
+    let allPricedTotal = 0;
+
+    for (const group of visibleGroups) {
+      for (const item of group.items) {
+        const key = `${group.groupKey}:${item.name}`;
+        totalItems += 1;
+        const price = parsePrice(prices[key]);
+        allPricedTotal += price;
+        if (checked[key]) {
+          checkedItems += 1;
+          checkedTotal += price;
+        }
+      }
+    }
+    return { totalItems, checkedItems, checkedTotal, allPricedTotal };
+  }, [visibleGroups, checked, prices]);
 
   const toggleItem = (key: string) => {
     setChecked((prev) => {
@@ -25,90 +89,194 @@ export function ShoppingListModal({ menuId, days, onClose }: ShoppingListModalPr
     });
   };
 
+  const handlePriceChange = (key: string, value: string) => {
+    setPrices((prev) => {
+      const next = { ...prev, [key]: value };
+      saveShoppingPrices(menuId, next);
+      return next;
+    });
+  };
+
   const handleCopyAll = async () => {
-    const text = groups
-      .map(
-        (g) =>
-          `【第 ${g.weekNumber} 週（${g.dayRangeLabel}）】\n` +
-          g.items
-            .map((item) => `- ${item.name}：${item.quantitySummary}（${item.count} 道菜）`)
-            .join('\n'),
-      )
-      .join('\n\n');
-    await navigator.clipboard.writeText(text);
+    const lines = visibleGroups.map((group) => {
+      const itemLines = group.items.map((item) => {
+        const key = `${group.groupKey}:${item.name}`;
+        const mark = checked[key] ? '[x]' : '[ ]';
+        const price = parsePrice(prices[key]);
+        const pricePart = price > 0 ? ` — NT$ ${formatMoney(price)}` : '';
+        return `${mark} ${item.name}（${item.quantitySummary}）${pricePart}`;
+      });
+      return `【${group.title}】\n${itemLines.join('\n')}`;
+    });
+    const footer = `\n\n已勾選：${summary.checkedItems}/${summary.totalItems} 項｜已勾選小計：NT$ ${formatMoney(summary.checkedTotal)}｜已填總計：NT$ ${formatMoney(summary.allPricedTotal)}`;
+    await navigator.clipboard.writeText(`${lines.join('\n\n')}${footer}`);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="採買清單">
-      <div className="modal-panel stack-md">
+      <div className="modal-panel stack-md" style={{ maxWidth: '720px' }}>
         <div className="row-between">
           <div className="row-wrap">
             <ShoppingBasket size={20} color="var(--primary)" />
-            <h3 style={{ fontSize: '1.15rem' }}>每週採買清單（含大約數量彙整）</h3>
+            <h3 style={{ fontSize: '1.15rem' }}>採買清單（可勾選與記錄價格）</h3>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="關閉">
             <X size={16} />
           </button>
         </div>
 
-        <div className="row-between">
-          <span className="help-text">
-            依菜色食材與人數自動加總大約採買量，可打勾記錄已購買項目。
-          </span>
-          <button type="button" className="btn btn-sm" onClick={handleCopyAll}>
-            {copied ? <Check size={14} /> : <Copy size={14} />}
-            {copied ? '已複製清單' : '複製文字清單'}
-          </button>
+        {/* 檢視模式切換 + 依天篩選 */}
+        <div className="stack-sm">
+          <div className="row-between">
+            <div className="pill-group" role="tablist" aria-label="採買檢視模式">
+              <button
+                type="button"
+                className={`pill ${viewMode === 'week' ? 'selected' : ''}`}
+                onClick={() => setViewMode('week')}
+              >
+                依週檢視
+              </button>
+              <button
+                type="button"
+                className={`pill ${viewMode === 'day' ? 'selected' : ''}`}
+                onClick={() => setViewMode('day')}
+              >
+                依天檢視（by 天）
+              </button>
+            </div>
+
+            <button type="button" className="btn btn-sm" onClick={handleCopyAll}>
+              {copied ? <Check size={14} /> : <Copy size={14} />}
+              {copied ? '已複製清單' : '複製文字清單'}
+            </button>
+          </div>
+
+          {viewMode === 'day' && dailyGroups.length > 0 && (
+            <div className="pill-group">
+              <button
+                type="button"
+                className={`pill ${selectedDay === 'all' ? 'selected' : ''}`}
+                onClick={() => setSelectedDay('all')}
+              >
+                全部天數
+              </button>
+              {dailyGroups.map((d) => (
+                <button
+                  key={d.dayIndex}
+                  type="button"
+                  className={`pill ${selectedDay === d.dayIndex ? 'selected' : ''}`}
+                  onClick={() => setSelectedDay(d.dayIndex)}
+                >
+                  第 {d.dayIndex} 天
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        {groups.length === 0 ? (
+        {/* 即時結帳計算摘要 */}
+        <div className="shopping-summary-grid">
+          <div className="card-soft">
+            <div className="help-text">採買進度</div>
+            <strong style={{ fontSize: '1.08rem' }}>
+              已勾選 {summary.checkedItems} / {summary.totalItems} 項
+            </strong>
+          </div>
+          <div className="card-soft">
+            <div className="help-text">已勾選結帳小計</div>
+            <strong style={{ fontSize: '1.08rem', color: 'var(--primary)' }}>
+              NT$ {formatMoney(summary.checkedTotal)}
+            </strong>
+          </div>
+          <div className="card-soft">
+            <div className="help-text">已填價格總計</div>
+            <strong style={{ fontSize: '1.08rem', color: 'var(--accent)' }}>
+              NT$ {formatMoney(summary.allPricedTotal)}
+            </strong>
+          </div>
+        </div>
+
+        {visibleGroups.length === 0 ? (
           <p className="help-text">目前沒有可供彙整的食材資料。</p>
         ) : (
           <div className="stack-md">
-            {groups.map((group) => (
-              <div key={group.weekNumber} className="card-soft stack-sm">
-                <strong>
-                  第 {group.weekNumber} 週（{group.dayRangeLabel}）
-                </strong>
-                {group.items.length === 0 ? (
-                  <span className="help-text">本週菜色尚未填入食材。</span>
-                ) : (
-                  <div className="stack-sm">
-                    {group.items.map((item) => {
-                      const key = `w${group.weekNumber}:${item.name}`;
-                      const isDone = Boolean(checked[key]);
-                      return (
-                        <label
-                          key={key}
-                          className="row-between"
-                          style={{
-                            cursor: 'pointer',
-                            opacity: isDone ? 0.55 : 1,
-                            textDecoration: isDone ? 'line-through' : 'none',
-                          }}
-                        >
-                          <span className="row-wrap">
-                            <input
-                              type="checkbox"
-                              checked={isDone}
-                              onChange={() => toggleItem(key)}
-                            />
-                            <span style={{ fontWeight: 600 }}>{item.name}</span>
-                            <span className="badge">{item.quantitySummary}</span>
-                          </span>
-                          <span className="help-text">
-                            {item.count} 道（{item.dishes.slice(0, 3).join('、')}
-                            {item.dishes.length > 3 ? '…' : ''}）
-                          </span>
-                        </label>
-                      );
-                    })}
+            {visibleGroups.map((group) => {
+              let groupCheckedTotal = 0;
+              let groupAllTotal = 0;
+              for (const item of group.items) {
+                const key = `${group.groupKey}:${item.name}`;
+                const price = parsePrice(prices[key]);
+                groupAllTotal += price;
+                if (checked[key]) groupCheckedTotal += price;
+              }
+
+              return (
+                <div key={group.groupKey} className="card-soft stack-sm">
+                  <div className="row-between">
+                    <strong>{group.title}</strong>
+                    {groupAllTotal > 0 && (
+                      <span className="help-text">
+                        已勾選 NT$ {formatMoney(groupCheckedTotal)} ／ 合計 NT$ {formatMoney(groupAllTotal)}
+                      </span>
+                    )}
                   </div>
-                )}
-              </div>
-            ))}
+
+                  {group.items.length === 0 ? (
+                    <span className="help-text">這一天／這一週的菜色尚未填入食材。</span>
+                  ) : (
+                    <div className="stack-sm">
+                      {group.items.map((item) => {
+                        const key = `${group.groupKey}:${item.name}`;
+                        const isDone = Boolean(checked[key]);
+                        return (
+                          <div
+                            key={key}
+                            className={`shopping-row ${isDone ? 'checked' : ''}`}
+                          >
+                            <label className="shopping-row-main">
+                              <input
+                                type="checkbox"
+                                checked={isDone}
+                                onChange={() => toggleItem(key)}
+                                style={{ width: '18px', height: '18px', flexShrink: 0 }}
+                              />
+                              <div className="stack-sm" style={{ gap: '0.15rem' }}>
+                                <div className="row-wrap" style={{ gap: '0.4rem' }}>
+                                  <span className="shopping-item-name">{item.name}</span>
+                                  <span className="badge">{item.quantitySummary}</span>
+                                </div>
+                                <span className="help-text" style={{ fontSize: '0.78rem' }}>
+                                  用於：{item.dishes.slice(0, 3).join('、')}
+                                  {item.dishes.length > 3 ? ` 等 ${item.dishes.length} 道` : ''}
+                                </span>
+                              </div>
+                            </label>
+
+                            <div className="shopping-price-box">
+                              <span className="help-text">NT$</span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                inputMode="decimal"
+                                className="input"
+                                style={{ width: '92px', padding: '0.32rem 0.5rem', textAlign: 'right' }}
+                                placeholder="價格"
+                                aria-label={`${item.name} 價格`}
+                                value={prices[key] ?? ''}
+                                onChange={(e) => handlePriceChange(key, e.target.value)}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

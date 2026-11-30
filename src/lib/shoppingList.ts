@@ -19,6 +19,13 @@ export interface WeeklyShoppingGroup {
   items: ShoppingItem[];
 }
 
+export interface DailyShoppingGroup {
+  dayIndex: number;
+  date?: string;
+  label: string;
+  items: ShoppingItem[];
+}
+
 const UNIT_PATTERN =
   '(?:kg|ml|g|l|公克|公斤|公升|毫升|台斤|半斤|克|斤|兩|顆|粒|條|根|片|塊|盒|包|袋|罐|瓶|朵|把|束|匙|大匙|小匙|茶匙|湯匙|杯|碗|株|棵|瓣|段|份)';
 
@@ -144,6 +151,66 @@ function formatQuantitySummary(
   return `約 ${parts.join(' ＋ ')}`;
 }
 
+export function aggregateDishesToItems(days: MenuDay[]): ShoppingItem[] {
+  const itemMap = new Map<
+    string,
+    {
+      displayName: string;
+      count: number;
+      unitTotals: Map<string, number>;
+      unmeasuredCount: number;
+      dishes: Set<string>;
+    }
+  >();
+
+  for (const day of days) {
+    for (const meal of day.meals) {
+      for (const dish of meal.dishes) {
+        for (const rawIng of dish.ingredients) {
+          const parsed = parseIngredientWithQuantity(rawIng);
+          const displayName = parsed.name.replace(/\s+/g, '');
+          if (!displayName) continue;
+          const key = displayName.toLowerCase();
+          let entry = itemMap.get(key);
+          if (!entry) {
+            entry = {
+              displayName,
+              count: 0,
+              unitTotals: new Map<string, number>(),
+              unmeasuredCount: 0,
+              dishes: new Set<string>(),
+            };
+            itemMap.set(key, entry);
+          }
+          entry.count += 1;
+          entry.dishes.add(dish.name);
+          if (parsed.amount !== null && parsed.unit) {
+            entry.unitTotals.set(
+              parsed.unit,
+              (entry.unitTotals.get(parsed.unit) ?? 0) + parsed.amount,
+            );
+          } else {
+            entry.unmeasuredCount += 1;
+          }
+        }
+      }
+    }
+  }
+
+  return Array.from(itemMap.values())
+    .map((entry) => ({
+      name: entry.displayName,
+      count: entry.count,
+      quantitySummary: formatQuantitySummary(
+        entry.unitTotals,
+        entry.unmeasuredCount,
+        entry.count,
+      ),
+      dishes: Array.from(entry.dishes),
+    }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-Hant'));
+}
+
 export function buildWeeklyShoppingList(days: MenuDay[]): WeeklyShoppingGroup[] {
   const sortedDays = [...days].sort((a, b) => a.dayIndex - b.dayIndex);
   const groups = new Map<number, MenuDay[]>();
@@ -157,72 +224,25 @@ export function buildWeeklyShoppingList(days: MenuDay[]): WeeklyShoppingGroup[] 
 
   const result: WeeklyShoppingGroup[] = [];
   for (const [weekNumber, weekDays] of Array.from(groups.entries()).sort((a, b) => a[0] - b[0])) {
-    const itemMap = new Map<
-      string,
-      {
-        displayName: string;
-        count: number;
-        unitTotals: Map<string, number>;
-        unmeasuredCount: number;
-        dishes: Set<string>;
-      }
-    >();
     const minDay = weekDays[0]?.dayIndex ?? (weekNumber - 1) * 7 + 1;
     const maxDay = weekDays[weekDays.length - 1]?.dayIndex ?? minDay;
-
-    for (const day of weekDays) {
-      for (const meal of day.meals) {
-        for (const dish of meal.dishes) {
-          for (const rawIng of dish.ingredients) {
-            const parsed = parseIngredientWithQuantity(rawIng);
-            const displayName = parsed.name.replace(/\s+/g, '');
-            if (!displayName) continue;
-            const key = displayName.toLowerCase();
-            let entry = itemMap.get(key);
-            if (!entry) {
-              entry = {
-                displayName,
-                count: 0,
-                unitTotals: new Map<string, number>(),
-                unmeasuredCount: 0,
-                dishes: new Set<string>(),
-              };
-              itemMap.set(key, entry);
-            }
-            entry.count += 1;
-            entry.dishes.add(dish.name);
-            if (parsed.amount !== null && parsed.unit) {
-              entry.unitTotals.set(
-                parsed.unit,
-                (entry.unitTotals.get(parsed.unit) ?? 0) + parsed.amount,
-              );
-            } else {
-              entry.unmeasuredCount += 1;
-            }
-          }
-        }
-      }
-    }
-
-    const items: ShoppingItem[] = Array.from(itemMap.values())
-      .map((entry) => ({
-        name: entry.displayName,
-        count: entry.count,
-        quantitySummary: formatQuantitySummary(
-          entry.unitTotals,
-          entry.unmeasuredCount,
-          entry.count,
-        ),
-        dishes: Array.from(entry.dishes),
-      }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-Hant'));
 
     result.push({
       weekNumber,
       dayRangeLabel: minDay === maxDay ? `第 ${minDay} 天` : `第 ${minDay}–${maxDay} 天`,
-      items,
+      items: aggregateDishesToItems(weekDays),
     });
   }
 
   return result;
+}
+
+export function buildDailyShoppingList(days: MenuDay[]): DailyShoppingGroup[] {
+  const sortedDays = [...days].sort((a, b) => a.dayIndex - b.dayIndex);
+  return sortedDays.map((day) => ({
+    dayIndex: day.dayIndex,
+    date: day.date,
+    label: day.date ? `第 ${day.dayIndex} 天（${day.date}）` : `第 ${day.dayIndex} 天`,
+    items: aggregateDishesToItems([day]),
+  }));
 }

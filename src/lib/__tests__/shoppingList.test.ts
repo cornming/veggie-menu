@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildDailyShoppingList,
   buildWeeklyShoppingList,
   normalizeIngredientName,
   parseIngredientWithQuantity,
@@ -95,5 +96,48 @@ describe('shoppingList', () => {
 
     const soyMilk = groups[1].items.find((i) => i.name === '無糖豆漿');
     expect(soyMilk?.quantitySummary).toBe('約 1.2 L');
+  });
+
+  it('builds daily shopping list grouped by dayIndex with date label', () => {
+    const days: MenuDay[] = [
+      {
+        dayIndex: 2,
+        date: '2026-12-02',
+        meals: [
+          {
+            type: 'dinner',
+            dishes: [{ id: 'd2', name: '番茄炒豆腐', desc: '', ingredients: ['番茄 2顆'] }],
+          },
+        ],
+        tip: '',
+      },
+      {
+        dayIndex: 1,
+        date: '2026-12-01',
+        meals: [
+          {
+            type: 'lunch',
+            dishes: [{ id: 'd1a', name: '燙青菜', desc: '', ingredients: ['高麗菜 150g'] }],
+          },
+          {
+            type: 'dinner',
+            dishes: [{ id: 'd1b', name: '味噌湯', desc: '', ingredients: ['高麗菜 100g'] }],
+          },
+        ],
+        tip: '',
+      },
+    ];
+
+    const daily = buildDailyShoppingList(days);
+    expect(daily).toHaveLength(2);
+    expect(daily[0].dayIndex).toBe(1);
+    expect(daily[0].label).toBe('第 1 天（2026-12-01）');
+    expect(daily[0].items[0]).toEqual({
+      name: '高麗菜',
+      count: 2,
+      quantitySummary: '約 250 g',
+      dishes: ['燙青菜', '味噌湯'],
+    });
+    expect(daily[1].label).toBe('第 2 天（2026-12-02）');
   });
 });
