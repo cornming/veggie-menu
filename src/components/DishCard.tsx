@@ -5,12 +5,14 @@ import {
   AlertTriangle,
   ChefHat,
   GripVertical,
+  MessageSquare,
   Pencil,
   RefreshCw,
   Trash2,
 } from 'lucide-react';
 import { checkDishViolations } from '../lib/dietRules';
-import type { DietType, Dish } from '../lib/types';
+import { getCommentDeleteToken } from '../lib/storage';
+import type { BoardComment, DietType, Dish } from '../lib/types';
 
 interface DishCardProps {
   dish: Dish;
@@ -18,6 +20,10 @@ interface DishCardProps {
   dietType: DietType;
   avoidList: string[];
   readOnly?: boolean;
+  dishComments?: BoardComment[];
+  onAddDishComment?: (dishId: string, nickname: string, body: string) => Promise<void>;
+  onDeleteDishComment?: (commentId: string) => Promise<void>;
+  onReportDishComment?: (commentId: string) => Promise<void>;
   onReplaceDish?: () => Promise<void>;
   onUpdateDish?: (updated: Dish) => void;
   onDeleteDish?: () => void;
@@ -30,6 +36,10 @@ export function DishCard({
   dietType,
   avoidList,
   readOnly = false,
+  dishComments = [],
+  onAddDishComment,
+  onDeleteDishComment,
+  onReportDishComment,
   onReplaceDish,
   onUpdateDish,
   onDeleteDish,
@@ -37,6 +47,11 @@ export function DishCard({
 }: DishCardProps) {
   const [showRecipe, setShowRecipe] = useState(false);
   const [loadingRecipe, setLoadingRecipe] = useState(false);
+  const [showDiscuss, setShowDiscuss] = useState(false);
+  const [noteInput, setNoteInput] = useState(dish.note ?? '');
+  const [discussNick, setDiscussNick] = useState('');
+  const [discussBody, setDiscussBody] = useState('');
+  const [discussBusy, setDiscussBusy] = useState(false);
   const [replacing, setReplacing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState(dish.name);
@@ -57,6 +72,7 @@ export function DishCard({
     : undefined;
 
   const violations = checkDishViolations(dish, dietType, avoidList);
+  const isBoardDiscussion = Boolean(onAddDishComment);
 
   const handleToggleRecipe = async () => {
     if (dish.recipe) {
@@ -101,6 +117,30 @@ export function DishCard({
         .filter(Boolean),
     });
     setEditing(false);
+  };
+
+  const handleSaveNote = () => {
+    if (!onUpdateDish) return;
+    onUpdateDish({
+      ...dish,
+      note: noteInput.trim() || undefined,
+    });
+    setShowDiscuss(false);
+  };
+
+  const handleSubmitDishComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onAddDishComment || !discussNick.trim() || !discussBody.trim()) return;
+    setLocalError('');
+    setDiscussBusy(true);
+    try {
+      await onAddDishComment(dish.id, discussNick.trim(), discussBody.trim());
+      setDiscussBody('');
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : '送出建議失敗');
+    } finally {
+      setDiscussBusy(false);
+    }
   };
 
   if (editing) {
@@ -178,6 +218,21 @@ export function DishCard({
               {loadingRecipe ? '載入中…' : showRecipe ? '收合做法' : '看做法'}
             </button>
           )}
+          {(isBoardDiscussion || onUpdateDish) && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setNoteInput(dish.note ?? '');
+                setShowDiscuss((v) => !v);
+              }}
+            >
+              <MessageSquare size={14} />
+              {isBoardDiscussion
+                ? `建議／討論${dishComments.length > 0 ? ` (${dishComments.length})` : ''}`
+                : `建議／筆記${dish.note ? ' (1)' : ''}`}
+            </button>
+          )}
           {!readOnly && onReplaceDish && (
             <button
               type="button"
@@ -230,6 +285,12 @@ export function DishCard({
         </div>
       )}
 
+      {dish.note && !showDiscuss && (
+        <div className="help-text" style={{ color: 'var(--primary)' }}>
+          備註／筆記：{dish.note}
+        </div>
+      )}
+
       {localError && <div className="alert alert-danger">{localError}</div>}
 
       {showRecipe && dish.recipe && (
@@ -245,6 +306,112 @@ export function DishCard({
               </li>
             ))}
           </ol>
+        </div>
+      )}
+
+      {showDiscuss && isBoardDiscussion && (
+        <div className="card-soft stack-sm no-print" style={{ marginTop: '0.25rem' }}>
+          <strong>針對「{dish.name}」的建議與討論（{dishComments.length}）</strong>
+
+          {dishComments.length > 0 ? (
+            <div className="stack-sm">
+              {dishComments.map((c) => {
+                const hasToken = Boolean(getCommentDeleteToken(c.id));
+                return (
+                  <div
+                    key={c.id}
+                    style={{
+                      background: 'var(--bg-elevated)',
+                      border: '1px solid var(--border)',
+                      borderRadius: '8px',
+                      padding: '0.55rem 0.7rem',
+                    }}
+                  >
+                    <div className="row-between">
+                      <strong style={{ fontSize: '0.86rem' }}>{c.nickname}</strong>
+                      <div className="row-wrap" style={{ gap: '0.35rem' }}>
+                        <span className="help-text" style={{ fontSize: '0.76rem' }}>
+                          {new Date(c.created_at).toLocaleString('zh-TW')}
+                        </span>
+                        {hasToken && onDeleteDishComment && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            onClick={() => void onDeleteDishComment(c.id)}
+                          >
+                            刪除
+                          </button>
+                        )}
+                        {onReportDishComment && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => void onReportDishComment(c.id)}
+                          >
+                            檢舉
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <p style={{ margin: '0.25rem 0 0', fontSize: '0.88rem' }}>{c.body}</p>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <span className="help-text">目前還沒有人針對這道菜給建議，歡迎提供你的做法或替換點子！</span>
+          )}
+
+          <form className="stack-sm" onSubmit={handleSubmitDishComment}>
+            <div className="grid-2">
+              <input
+                className="input"
+                placeholder="你的暱稱 *"
+                value={discussNick}
+                onChange={(e) => setDiscussNick(e.target.value)}
+                maxLength={30}
+              />
+              <input
+                className="input"
+                placeholder="給這道菜的建議或討論…"
+                value={discussBody}
+                onChange={(e) => setDiscussBody(e.target.value)}
+                maxLength={500}
+              />
+            </div>
+            <div>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={discussBusy}>
+                {discussBusy ? '送出中…' : '送出這道菜的建議'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showDiscuss && !isBoardDiscussion && onUpdateDish && (
+        <div className="card-soft stack-sm no-print" style={{ marginTop: '0.25rem' }}>
+          <strong>這道菜的調整筆記／備註</strong>
+          <textarea
+            className="textarea"
+            rows={2}
+            placeholder="例如：少放一點鹽、豆腐改先煎再燒、想問素友有沒有更省時的做法…"
+            value={noteInput}
+            onChange={(e) => setNoteInput(e.target.value)}
+            maxLength={500}
+          />
+          <div className="row-between">
+            <span className="help-text">
+              將整份菜單分享到「菜單分享佈告欄」後，其他素友就能針對這道菜留言給建議！
+            </span>
+            <div className="row-wrap">
+              <button type="button" className="btn btn-primary btn-sm" onClick={handleSaveNote}>
+                儲存筆記
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => setShowDiscuss(false)}>
+                關閉
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

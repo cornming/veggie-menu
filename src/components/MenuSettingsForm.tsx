@@ -1,6 +1,12 @@
-import { useState } from 'react';
-import { Sparkles, Wand2, AlertTriangle } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, RotateCcw, Sparkles, Wand2 } from 'lucide-react';
 import { DIET_RULES, MEAL_LABELS } from '../lib/dietRules';
+import {
+  clearLastMenuFormDraft,
+  loadLastMenuFormDraft,
+  saveLastMenuFormDraft,
+  type MenuFormDraft,
+} from '../lib/storage';
 import type { BudgetLevel, DietType, MealType, MenuSettings } from '../lib/types';
 
 export interface GenerateMenuRequest {
@@ -19,6 +25,21 @@ interface MenuSettingsFormProps {
 
 const GOAL_OPTIONS = ['高蛋白', '低醣', '高纖', '低鈉'];
 
+const DEFAULT_DRAFT: MenuFormDraft = {
+  rangePreset: '7',
+  customDays: 3,
+  dietType: 'vegan',
+  meals: ['breakfast', 'lunch', 'dinner'],
+  dishesPerMeal: 'auto',
+  servings: 2,
+  avoidText: '',
+  timeLimit: 0,
+  budget: 'normal',
+  goals: [],
+  aiMode: 'auto',
+  prompt: '',
+};
+
 export function MenuSettingsForm({
   hasAiKey,
   isGenerating,
@@ -26,22 +47,84 @@ export function MenuSettingsForm({
   onCreateBlank,
 }: MenuSettingsFormProps) {
   const today = new Date().toISOString().slice(0, 10);
+  const [hasSavedDraft, setHasSavedDraft] = useState(() => loadLastMenuFormDraft() !== null);
+  const initialDraft: MenuFormDraft = (() => {
+    const saved = loadLastMenuFormDraft();
+    if (!saved) return DEFAULT_DRAFT;
+    return {
+      ...DEFAULT_DRAFT,
+      ...saved,
+      meals: Array.isArray(saved.meals) && saved.meals.length > 0 ? saved.meals : DEFAULT_DRAFT.meals,
+      goals: Array.isArray(saved.goals) ? saved.goals : DEFAULT_DRAFT.goals,
+    };
+  })();
+
   const [title, setTitle] = useState('');
   const [startDate, setStartDate] = useState(today);
-  const [rangePreset, setRangePreset] = useState<'1' | '7' | '30' | 'custom'>('7');
-  const [customDays, setCustomDays] = useState(3);
-  const [dietType, setDietType] = useState<DietType>('vegan');
-  const [meals, setMeals] = useState<MealType[]>(['breakfast', 'lunch', 'dinner']);
-  const [dishesPerMeal, setDishesPerMeal] = useState<'auto' | number>('auto');
-  const [servings, setServings] = useState(2);
-  const [avoidText, setAvoidText] = useState('');
-  const [timeLimit, setTimeLimit] = useState(0);
-  const [budget, setBudget] = useState<BudgetLevel>('normal');
-  const [goals, setGoals] = useState<string[]>([]);
-  const [aiMode, setAiMode] = useState<'auto' | 'prompt'>('auto');
-  const [prompt, setPrompt] = useState('');
+  const [rangePreset, setRangePreset] = useState<'1' | '7' | '30' | 'custom'>(initialDraft.rangePreset);
+  const [customDays, setCustomDays] = useState(initialDraft.customDays);
+  const [dietType, setDietType] = useState<DietType>(initialDraft.dietType);
+  const [meals, setMeals] = useState<MealType[]>(initialDraft.meals);
+  const [dishesPerMeal, setDishesPerMeal] = useState<'auto' | number>(initialDraft.dishesPerMeal);
+  const [servings, setServings] = useState(initialDraft.servings);
+  const [avoidText, setAvoidText] = useState(initialDraft.avoidText);
+  const [timeLimit, setTimeLimit] = useState(initialDraft.timeLimit);
+  const [budget, setBudget] = useState<BudgetLevel>(initialDraft.budget);
+  const [goals, setGoals] = useState<string[]>(initialDraft.goals);
+  const [aiMode, setAiMode] = useState<'auto' | 'prompt'>(initialDraft.aiMode);
+  const [prompt, setPrompt] = useState(initialDraft.prompt);
 
-  const totalDays = rangePreset === 'custom' ? Math.max(1, Math.min(31, customDays)) : Number(rangePreset);
+  useEffect(() => {
+    saveLastMenuFormDraft({
+      rangePreset,
+      customDays,
+      dietType,
+      meals,
+      dishesPerMeal,
+      servings,
+      avoidText,
+      timeLimit,
+      budget,
+      goals,
+      aiMode,
+      prompt,
+    });
+  }, [
+    rangePreset,
+    customDays,
+    dietType,
+    meals,
+    dishesPerMeal,
+    servings,
+    avoidText,
+    timeLimit,
+    budget,
+    goals,
+    aiMode,
+    prompt,
+  ]);
+
+  const handleResetDefaults = () => {
+    clearLastMenuFormDraft();
+    setTitle('');
+    setStartDate(today);
+    setRangePreset(DEFAULT_DRAFT.rangePreset);
+    setCustomDays(DEFAULT_DRAFT.customDays);
+    setDietType(DEFAULT_DRAFT.dietType);
+    setMeals(DEFAULT_DRAFT.meals);
+    setDishesPerMeal(DEFAULT_DRAFT.dishesPerMeal);
+    setServings(DEFAULT_DRAFT.servings);
+    setAvoidText(DEFAULT_DRAFT.avoidText);
+    setTimeLimit(DEFAULT_DRAFT.timeLimit);
+    setBudget(DEFAULT_DRAFT.budget);
+    setGoals(DEFAULT_DRAFT.goals);
+    setAiMode(DEFAULT_DRAFT.aiMode);
+    setPrompt(DEFAULT_DRAFT.prompt);
+    setHasSavedDraft(false);
+  };
+
+  const totalDays =
+    rangePreset === 'custom' ? Math.max(1, Math.min(31, customDays)) : Number(rangePreset);
 
   const toggleMeal = (m: MealType) => {
     setMeals((prev) => {
@@ -84,11 +167,24 @@ export function MenuSettingsForm({
     <section className="card stack-md">
       <div className="row-between">
         <div>
-          <h2 style={{ fontSize: '1.22rem' }}>規劃新的素食菜單</h2>
+          <div className="row-wrap">
+            <h2 style={{ fontSize: '1.22rem' }}>規劃新的素食菜單</h2>
+            {hasSavedDraft && <span className="badge">已自動記住上次設定</span>}
+          </div>
           <p className="help-text" style={{ margin: '0.2rem 0 0' }}>
-            支援一天、一週或整月（7 天分批生成），亦可先建立空白菜單再手動編輯。
+            支援一天、一週或整月（7 天分批生成），所有設定條件會自動保留供下次使用。
           </p>
         </div>
+
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={isGenerating}
+          onClick={handleResetDefaults}
+          title="清除已記住的條件並恢復預設值"
+        >
+          <RotateCcw size={14} /> 重設條件
+        </button>
       </div>
 
       <div className="grid-2">

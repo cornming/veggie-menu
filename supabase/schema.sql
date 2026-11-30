@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS likes (
 CREATE TABLE IF NOT EXISTS comments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   post_id uuid NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  dish_id text,
   nickname text NOT NULL,
   body text NOT NULL,
   delete_token_hash text NOT NULL,
@@ -54,6 +55,7 @@ CREATE TABLE IF NOT EXISTS comments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_comments_post_created ON comments (post_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_comments_post_dish ON comments (post_id, dish_id, created_at ASC);
 
 -- 4. 檢舉紀錄（3 台不同裝置檢舉即自動隱藏）
 CREATE TABLE IF NOT EXISTS reports (
@@ -96,3 +98,7 @@ ALTER TABLE rate_limits ENABLE ROW LEVEL SECURITY;
 GRANT USAGE ON SCHEMA public TO service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO service_role;
+
+-- 既有專案升級遷移（可重複執行）
+ALTER TABLE comments ADD COLUMN IF NOT EXISTS dish_id text;
+CREATE INDEX IF NOT EXISTS idx_comments_post_dish ON comments (post_id, dish_id, created_at ASC);

@@ -268,7 +268,7 @@ export async function generateMenuBatch(
             {
               "name": "菜名",
               "desc": "一句簡短誘人的菜色說明",
-              "ingredients": ["主要食材1", "主要食材2"]
+              "ingredients": ["板豆腐 1塊", "高麗菜 200g", "香菇 4朵"]
             }
           ]
         }
@@ -276,7 +276,8 @@ export async function generateMenuBatch(
       "tip": "今日小建議（1-2 句）：依當天菜色指出可能偏少或可強化的營養重點，並給出符合「${DIET_RULES[settings.dietType].label}」的具體補充方式（例如蛋白質搭配、深色蔬菜、堅果或當季水果）"
     }
   ]
-}`;
+}
+注意：ingredients 中每項主要食材都必須依「${settings.servings} 人份」標註大約採買數量與台灣常用單位（例如 "板豆腐 1塊"、"高麗菜 200g"、"胡蘿蔔 0.5條"、"無糖豆漿 300ml"），方便採買清單加總。`;
 
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -360,11 +361,12 @@ export async function regenerateDish(
   const systemPrompt = buildDietAndHealthSystemPrompt(settings);
   const userPrompt = `請幫「${MEAL_LABELS[mealType]}」更換一道新的素食菜色，取代原本的「${currentDish.name}」。
 請避開以下同日／同餐已有菜色：${existingNames.join('、') || '無'}。
+ingredients 每項主要食材都必須依「${settings.servings} 人份」標註大約採買數量與台灣常用單位（例如 "板豆腐 1塊"、"高麗菜 200g"）。
 回傳純 JSON：
 {
   "name": "新菜名",
   "desc": "一句簡介",
-  "ingredients": ["主要食材1", "主要食材2"]
+  "ingredients": ["板豆腐 1塊", "青江菜 150g"]
 }`;
 
   let lastError: unknown;

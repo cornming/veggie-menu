@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { DayCard } from '../components/DayCard';
+import { generateDishRecipe } from '../lib/aiClient';
 import {
   createComment,
   deleteComment,
@@ -26,12 +27,13 @@ import {
   createLocalMenuRecord,
   getCommentDeleteToken,
   getPostManagePassword,
+  loadAiConfig,
   loadMenus,
   saveCommentDeleteToken,
   saveMenus,
   setActiveMenuId,
 } from '../lib/storage';
-import type { BoardComment, BoardPostDetail } from '../lib/types';
+import type { BoardComment, BoardPostDetail, Dish, MealType } from '../lib/types';
 
 export function BoardDetailPage() {
   const { id = '' } = useParams();
@@ -213,6 +215,61 @@ export function BoardDetailPage() {
     }
   };
 
+  const handleAddDishComment = async (dishId: string, nickname: string, body: string) => {
+    if (!post) return;
+    const res = await createComment(post.id, { nickname, body, dishId });
+    saveCommentDeleteToken(res.comment.id, res.deleteToken);
+    setComments((prev) => [...prev, res.comment]);
+  };
+
+  const handleFetchDishRecipe = async (dayIndex: number, mealType: MealType, dish: Dish) => {
+    if (!post) return;
+    const aiConfig = loadAiConfig();
+    const recipe = await generateDishRecipe(aiConfig, post.content.settings, dish);
+    setPost((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        content: {
+          ...prev.content,
+          days: prev.content.days.map((d) =>
+            d.dayIndex !== dayIndex
+              ? d
+              : {
+                  ...d,
+                  meals: d.meals.map((m) =>
+                    m.type !== mealType
+                      ? m
+                      : {
+                          ...m,
+                          dishes: m.dishes.map((item) =>
+                            item.id === dish.id ? { ...item, recipe } : item,
+                          ),
+                        },
+                  ),
+                },
+          ),
+        },
+      };
+    });
+  };
+
+  const generalComments = useMemo(
+    () => comments.filter((c) => !c.dish_id),
+    [comments],
+  );
+
+  const dishCommentsMap = useMemo(() => {
+    const map = new Map<string, BoardComment[]>();
+    for (const c of comments) {
+      if (!c.dish_id) continue;
+      const list = map.get(c.dish_id) ?? [];
+      list.push(c);
+      map.set(c.dish_id, list);
+    }
+    return map;
+  }, [comments]);
+
   if (loading) return <div className="card">載入貼文中…</div>;
   if (!post) {
     return (
@@ -393,15 +450,20 @@ export function BoardDetailPage() {
             avoidList={post.content.settings.avoid}
             showDate={false}
             readOnly
+            dishCommentsMap={dishCommentsMap}
+            onAddDishComment={handleAddDishComment}
+            onDeleteDishComment={handleDeleteComment}
+            onReportDishComment={handleReportComment}
+            onFetchRecipe={handleFetchDishRecipe}
           />
         ))}
       </div>
 
-      {/* 留言區 */}
+      {/* 整份菜單交流留言區 */}
       <section className="card stack-md">
         <div className="row-wrap">
           <MessageSquare size={18} color="var(--primary)" />
-          <h2 style={{ fontSize: '1.15rem' }}>素友交流留言（{comments.length}）</h2>
+          <h2 style={{ fontSize: '1.15rem' }}>整份菜單討論區（{generalComments.length}）</h2>
         </div>
 
         <form className="stack-sm" onSubmit={handleAddComment}>
@@ -430,7 +492,7 @@ export function BoardDetailPage() {
         </form>
 
         <div className="stack-sm">
-          {comments.map((c) => {
+          {generalComments.map((c) => {
             const hasToken = Boolean(getCommentDeleteToken(c.id));
             return (
               <div key={c.id} className="card-soft stack-sm">
@@ -462,8 +524,8 @@ export function BoardDetailPage() {
               </div>
             );
           })}
-          {comments.length === 0 && (
-            <span className="help-text">還沒有留言，歡迎搶頭香！</span>
+          {generalComments.length === 0 && (
+            <span className="help-text">還沒有整體留言，也可以直接點每道菜的「建議／討論」針對單道菜討論！</span>
           )}
         </div>
       </section>

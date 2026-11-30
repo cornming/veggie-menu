@@ -119,7 +119,7 @@ export async function fetchComments(
 
 export async function createComment(
   postId: string,
-  payload: { nickname: string; body: string },
+  payload: { nickname: string; body: string; dishId?: string },
 ): Promise<{ comment: BoardComment; deleteToken: string }> {
   return requestJson(`/api/posts/${encodeURIComponent(postId)}/comments`, {
     method: 'POST',

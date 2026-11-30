@@ -17,6 +17,7 @@ import {
 const CreateCommentSchema = z.object({
   nickname: z.string().trim().min(1, '請填寫暱稱').max(30),
   body: z.string().trim().min(1, '請填寫留言內容').max(500, '留言最多 500 字'),
+  dishId: z.string().trim().max(120).optional(),
 });
 
 export default async function handler(req: Request, context: Context): Promise<Response> {
@@ -28,7 +29,7 @@ export default async function handler(req: Request, context: Context): Promise<R
     if (req.method === 'GET') {
       const { data: comments, error } = await supabase
         .from('comments')
-        .select('id, post_id, nickname, body, report_count, created_at')
+        .select('id, post_id, dish_id, nickname, body, report_count, created_at')
         .eq('post_id', postId)
         .eq('hidden', false)
         .order('created_at', { ascending: true });
@@ -61,11 +62,12 @@ export default async function handler(req: Request, context: Context): Promise<R
         .from('comments')
         .insert({
           post_id: postId,
+          dish_id: parsed.data.dishId || null,
           nickname: parsed.data.nickname,
           body: parsed.data.body,
           delete_token_hash: hashSecret(deleteToken),
         })
-        .select('id, post_id, nickname, body, report_count, created_at')
+        .select('id, post_id, dish_id, nickname, body, report_count, created_at')
         .single();
 
       if (error || !inserted) {

@@ -3,7 +3,7 @@ import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { useDroppable } from '@dnd-kit/core';
 import { Lightbulb, Plus, RefreshCw } from 'lucide-react';
 import { MEAL_LABELS } from '../lib/dietRules';
-import type { DietType, Dish, MealType, MenuDay } from '../lib/types';
+import type { BoardComment, DietType, Dish, MealType, MenuDay } from '../lib/types';
 import { DishCard } from './DishCard';
 
 interface MealBucketProps {
@@ -13,6 +13,10 @@ interface MealBucketProps {
   dietType: DietType;
   avoidList: string[];
   readOnly?: boolean;
+  dishCommentsMap?: Map<string, BoardComment[]>;
+  onAddDishComment?: (dishId: string, nickname: string, body: string) => Promise<void>;
+  onDeleteDishComment?: (commentId: string) => Promise<void>;
+  onReportDishComment?: (commentId: string) => Promise<void>;
   onAddDish?: (mealType: MealType, dish: Dish) => void;
   onReplaceDish?: (mealType: MealType, dish: Dish) => Promise<void>;
   onUpdateDish?: (mealType: MealType, dish: Dish) => void;
@@ -27,6 +31,10 @@ function MealBucket({
   dietType,
   avoidList,
   readOnly,
+  dishCommentsMap,
+  onAddDishComment,
+  onDeleteDishComment,
+  onReportDishComment,
   onAddDish,
   onReplaceDish,
   onUpdateDish,
@@ -85,6 +93,10 @@ function MealBucket({
               dietType={dietType}
               avoidList={avoidList}
               readOnly={readOnly}
+              dishComments={dishCommentsMap?.get(dish.id) ?? []}
+              onAddDishComment={onAddDishComment}
+              onDeleteDishComment={onDeleteDishComment}
+              onReportDishComment={onReportDishComment}
               onReplaceDish={onReplaceDish ? () => onReplaceDish(mealType, dish) : undefined}
               onUpdateDish={onUpdateDish ? (u) => onUpdateDish(mealType, u) : undefined}
               onDeleteDish={onDeleteDish ? () => onDeleteDish(mealType, dish.id) : undefined}
@@ -115,7 +127,7 @@ function MealBucket({
           />
           <input
             className="input"
-            placeholder="主要食材（以頓號分隔）"
+            placeholder="主要食材（例如：板豆腐 1塊、高麗菜 200g）"
             value={newIngs}
             onChange={(e) => setNewIngs(e.target.value)}
           />
@@ -139,6 +151,10 @@ interface DayCardProps {
   avoidList: string[];
   showDate?: boolean;
   readOnly?: boolean;
+  dishCommentsMap?: Map<string, BoardComment[]>;
+  onAddDishComment?: (dishId: string, nickname: string, body: string) => Promise<void>;
+  onDeleteDishComment?: (commentId: string) => Promise<void>;
+  onReportDishComment?: (commentId: string) => Promise<void>;
   onRegenerateDay?: (dayIndex: number) => Promise<void>;
   onAddDish?: (dayIndex: number, mealType: MealType, dish: Dish) => void;
   onReplaceDish?: (dayIndex: number, mealType: MealType, dish: Dish) => Promise<void>;
@@ -153,6 +169,10 @@ export function DayCard({
   avoidList,
   showDate = true,
   readOnly = false,
+  dishCommentsMap,
+  onAddDishComment,
+  onDeleteDishComment,
+  onReportDishComment,
   onRegenerateDay,
   onAddDish,
   onReplaceDish,
@@ -208,6 +228,10 @@ export function DayCard({
             dietType={dietType}
             avoidList={avoidList}
             readOnly={readOnly}
+            dishCommentsMap={dishCommentsMap}
+            onAddDishComment={onAddDishComment}
+            onDeleteDishComment={onDeleteDishComment}
+            onReportDishComment={onReportDishComment}
             onAddDish={onAddDish ? (m, d) => onAddDish(day.dayIndex, m, d) : undefined}
             onReplaceDish={onReplaceDish ? (m, d) => onReplaceDish(day.dayIndex, m, d) : undefined}
             onUpdateDish={onUpdateDish ? (m, d) => onUpdateDish(day.dayIndex, m, d) : undefined}

@@ -117,7 +117,11 @@ export default async function handler(req: Request, context: Context): Promise<R
       }
 
       const input = parsed.data;
-      const sanitizedContent = stripDatesFromMenu(input.content);
+      const contentInput = input.content;
+      const sanitizedContent = stripDatesFromMenu({
+        ...contentInput,
+        days: contentInput.days ?? [],
+      });
       const tags = Array.from(new Set(input.tags.map((t) => t.trim()).filter(Boolean)));
       const searchText = buildSearchText(
         input.title,
@@ -132,13 +136,13 @@ export default async function handler(req: Request, context: Context): Promise<R
           nickname: input.nickname,
           title: input.title,
           description: input.description,
-          diet_type: sanitizedContent.settings.dietType,
+          diet_type: contentInput.settings.dietType,
           days: sanitizedContent.days.length,
-          meals: sanitizedContent.settings.meals,
-          servings: sanitizedContent.settings.servings,
+          meals: contentInput.settings.meals,
+          servings: contentInput.settings.servings,
           tags,
           prompt_public: input.promptPublic,
-          prompt: input.promptPublic ? sanitizedContent.settings.prompt : '',
+          prompt: input.promptPublic ? contentInput.settings.prompt : '',
           content: sanitizedContent,
           search_text: searchText,
           manage_password_hash: hashSecret(input.managePassword),

@@ -63,6 +63,7 @@ export interface BoardPostDetail extends BoardPostSummary {
 export interface BoardComment {
   id: string;
   post_id: string;
+  dish_id?: string | null;
   nickname: string;
   body: string;
   report_count: number;

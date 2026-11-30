@@ -1,15 +1,37 @@
 import { describe, expect, it } from 'vitest';
-import { buildWeeklyShoppingList, normalizeIngredientName } from '../shoppingList';
+import {
+  buildWeeklyShoppingList,
+  normalizeIngredientName,
+  parseIngredientWithQuantity,
+} from '../shoppingList';
 import type { MenuDay } from '../types';
 
 describe('shoppingList', () => {
-  it('normalizes ingredient quantities and parenthetical notes', () => {
+  it('parses ingredient names, numbers, fractions, and units', () => {
+    expect(parseIngredientWithQuantity('板豆腐 1塊')).toEqual({
+      name: '板豆腐',
+      amount: 1,
+      unit: '塊',
+    });
+    expect(parseIngredientWithQuantity('高麗菜 200公克')).toEqual({
+      name: '高麗菜',
+      amount: 200,
+      unit: 'g',
+    });
+    expect(parseIngredientWithQuantity('胡蘿蔔 半條')).toEqual({
+      name: '胡蘿蔔',
+      amount: 0.5,
+      unit: '條',
+    });
+    expect(parseIngredientWithQuantity('香菇 1/2斤')).toEqual({
+      name: '香菇',
+      amount: 0.5,
+      unit: '斤',
+    });
     expect(normalizeIngredientName('板豆腐（切塊）')).toBe('板豆腐');
-    expect(normalizeIngredientName('高麗菜 200g')).toBe('高麗菜');
-    expect(normalizeIngredientName('香菇3朵')).toBe('香菇');
   });
 
-  it('groups ingredients by week and merges counts across dishes', () => {
+  it('aggregates weekly quantities with unit conversions and handles unmeasured items', () => {
     const days: MenuDay[] = [
       {
         dayIndex: 1,
@@ -17,8 +39,18 @@ describe('shoppingList', () => {
           {
             type: 'lunch',
             dishes: [
-              { id: '1', name: '香菇豆腐湯', desc: '', ingredients: ['板豆腐', '香菇 3朵'] },
-              { id: '2', name: '麻婆豆腐', desc: '', ingredients: ['板豆腐（切丁）', '花椒'] },
+              {
+                id: '1',
+                name: '香菇豆腐湯',
+                desc: '',
+                ingredients: ['板豆腐 1塊', '香菇 3朵', '高麗菜 600g'],
+              },
+              {
+                id: '2',
+                name: '麻婆豆腐',
+                desc: '',
+                ingredients: ['板豆腐（切丁） 1.5塊', '高麗菜 500g', '花椒'],
+              },
             ],
           },
         ],
@@ -30,7 +62,12 @@ describe('shoppingList', () => {
           {
             type: 'dinner',
             dishes: [
-              { id: '3', name: '清炒高麗菜', desc: '', ingredients: ['高麗菜'] },
+              {
+                id: '3',
+                name: '豆漿燕麥',
+                desc: '',
+                ingredients: ['無糖豆漿 1200ml'],
+              },
             ],
           },
         ],
@@ -41,13 +78,22 @@ describe('shoppingList', () => {
     const groups = buildWeeklyShoppingList(days);
     expect(groups).toHaveLength(2);
     expect(groups[0].weekNumber).toBe(1);
-    expect(groups[0].items[0]).toEqual({
+
+    const tofu = groups[0].items.find((i) => i.name === '板豆腐');
+    expect(tofu).toEqual({
       name: '板豆腐',
       count: 2,
+      quantitySummary: '約 2.5 塊',
       dishes: ['香菇豆腐湯', '麻婆豆腐'],
     });
-    expect(groups[1].weekNumber).toBe(2);
-    expect(groups[1].dayRangeLabel).toBe('第 8 天');
-    expect(groups[1].items[0].name).toBe('高麗菜');
+
+    const cabbage = groups[0].items.find((i) => i.name === '高麗菜');
+    expect(cabbage?.quantitySummary).toBe('約 1.1 kg');
+
+    const pepper = groups[0].items.find((i) => i.name === '花椒');
+    expect(pepper?.quantitySummary).toBe('約 1 份');
+
+    const soyMilk = groups[1].items.find((i) => i.name === '無糖豆漿');
+    expect(soyMilk?.quantitySummary).toBe('約 1.2 L');
   });
 });

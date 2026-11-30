@@ -28,6 +28,7 @@ export const DishSchema = z.object({
   name: z.string().min(1).max(120),
   desc: z.string().max(300).default(''),
   ingredients: z.array(z.string().min(1)).default([]),
+  note: z.string().max(500).optional(),
   recipe: DishRecipeSchema.optional(),
 });
 

@@ -1,6 +1,13 @@
 import { DEFAULT_AI_CONFIG } from './aiClient';
 import { MenuDataSchema } from './schemas';
-import type { AiConfig, LocalMenuRecord, MenuData } from './types';
+import type {
+  AiConfig,
+  BudgetLevel,
+  DietType,
+  LocalMenuRecord,
+  MealType,
+  MenuData,
+} from './types';
 
 const KEYS = {
   menus: 'vm_menus_v1',
@@ -11,7 +18,23 @@ const KEYS = {
   commentTokens: 'vm_comment_tokens_v1',
   theme: 'vm_theme_v1',
   shoppingChecked: 'vm_shopping_checked_v1',
+  lastMenuSettings: 'vm_last_menu_settings_v1',
 };
+
+export interface MenuFormDraft {
+  rangePreset: '1' | '7' | '30' | 'custom';
+  customDays: number;
+  dietType: DietType;
+  meals: MealType[];
+  dishesPerMeal: 'auto' | number;
+  servings: number;
+  avoidText: string;
+  timeLimit: number;
+  budget: BudgetLevel;
+  goals: string[];
+  aiMode: 'auto' | 'prompt';
+  prompt: string;
+}
 
 function generateRandomId(prefix = 'id'): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -216,6 +239,33 @@ export function saveShoppingChecked(menuId: string, checked: Record<string, bool
     const all = JSON.parse(localStorage.getItem(KEYS.shoppingChecked) || '{}');
     all[menuId] = checked;
     localStorage.setItem(KEYS.shoppingChecked, JSON.stringify(all));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadLastMenuFormDraft(): Partial<MenuFormDraft> | null {
+  try {
+    const raw = localStorage.getItem(KEYS.lastMenuSettings);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Partial<MenuFormDraft>) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastMenuFormDraft(draft: MenuFormDraft): void {
+  try {
+    localStorage.setItem(KEYS.lastMenuSettings, JSON.stringify(draft));
+  } catch {
+    // ignore
+  }
+}
+
+export function clearLastMenuFormDraft(): void {
+  try {
+    localStorage.removeItem(KEYS.lastMenuSettings);
   } catch {
     // ignore
   }

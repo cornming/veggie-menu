@@ -30,7 +30,9 @@ export function ShoppingListModal({ menuId, days, onClose }: ShoppingListModalPr
       .map(
         (g) =>
           `【第 ${g.weekNumber} 週（${g.dayRangeLabel}）】\n` +
-          g.items.map((item) => `- ${item.name}（出現 ${item.count} 道菜）`).join('\n'),
+          g.items
+            .map((item) => `- ${item.name}：${item.quantitySummary}（${item.count} 道菜）`)
+            .join('\n'),
       )
       .join('\n\n');
     await navigator.clipboard.writeText(text);
@@ -44,7 +46,7 @@ export function ShoppingListModal({ menuId, days, onClose }: ShoppingListModalPr
         <div className="row-between">
           <div className="row-wrap">
             <ShoppingBasket size={20} color="var(--primary)" />
-            <h3 style={{ fontSize: '1.15rem' }}>每週採買清單（依主要食材彙整）</h3>
+            <h3 style={{ fontSize: '1.15rem' }}>每週採買清單（含大約數量彙整）</h3>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="關閉">
             <X size={16} />
@@ -52,7 +54,9 @@ export function ShoppingListModal({ menuId, days, onClose }: ShoppingListModalPr
         </div>
 
         <div className="row-between">
-          <span className="help-text">純前端依菜色食材名稱合併統計，可打勾記錄已購買項目。</span>
+          <span className="help-text">
+            依菜色食材與人數自動加總大約採買量，可打勾記錄已購買項目。
+          </span>
           <button type="button" className="btn btn-sm" onClick={handleCopyAll}>
             {copied ? <Check size={14} /> : <Copy size={14} />}
             {copied ? '已複製清單' : '複製文字清單'}
@@ -91,7 +95,8 @@ export function ShoppingListModal({ menuId, days, onClose }: ShoppingListModalPr
                               checked={isDone}
                               onChange={() => toggleItem(key)}
                             />
-                            <span>{item.name}</span>
+                            <span style={{ fontWeight: 600 }}>{item.name}</span>
+                            <span className="badge">{item.quantitySummary}</span>
                           </span>
                           <span className="help-text">
                             {item.count} 道（{item.dishes.slice(0, 3).join('、')}
