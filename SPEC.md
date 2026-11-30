@@ -203,11 +203,12 @@
 > 註：分享至佈告欄時省略或忽略 `date` 欄位，僅以 `dayIndex`（「第 1 天、第 2 天」）呈現。
 
 ### 8.5 部署與專案規範
-- `netlify.toml` 建置指令先執行 `vitest run` 再執行 build，發布目錄為 `dist`。
+- 支援 **Vercel**（`vercel.json` + `api/` Serverless Functions，先執行 `npm test -- --run && npm run build`，輸出目錄 `dist`）與 **Netlify**（`netlify.toml`）。
+- 兩邊皆須設定 4 個環境變數：`SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY`、`ADMIN_PASSWORD`、`RATE_LIMIT_SALT`。
 - 遵守 `side_projects/AGENTS.md` 規範：
   - 使用公開 repo `cornming/veggie-menu`（使用者已確認公開）。
   - Git commit 身分使用 `cornming <19969233+cornming@users.noreply.github.com>`。
-  - 推送後須確認 Netlify 部署成功。
+  - 推送後須確認線上部署成功。
   - 上線後同步更新作品集 `cornming.github.io` 的 `_data/projects.yml` 與 `assets/js/stats.js`。
 
 ---

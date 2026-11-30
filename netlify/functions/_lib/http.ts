@@ -14,8 +14,12 @@ export function jsonResponse(status: number, data: unknown): Response {
 
 export function getClientIp(req: Request, context?: Context): string {
   if (context?.ip) return context.ip;
+  const vercelFwd = req.headers.get('x-vercel-forwarded-for');
+  if (vercelFwd) return vercelFwd.split(',')[0]?.trim() || '127.0.0.1';
   const nfIp = req.headers.get('x-nf-client-connection-ip');
   if (nfIp) return nfIp;
+  const realIp = req.headers.get('x-real-ip');
+  if (realIp) return realIp.trim();
   const fwd = req.headers.get('x-forwarded-for');
   if (fwd) return fwd.split(',')[0]?.trim() || '127.0.0.1';
   return '127.0.0.1';

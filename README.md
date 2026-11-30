@@ -12,13 +12,17 @@
 ## 免登入設計取捨說明
 本服務採免登入設計，按讚、檢舉去重與貼文／留言管理皆仰賴本機 `localStorage` 保存 `device_id` 與管理密碼／刪除憑證；若使用者清除瀏覽器資料或更換瀏覽器，裝置識別碼將會重置（後端另有依 IP 雜湊之每小時頻率限制與單篇 `200KB` 上限防護）。
 
-## 部署與環境變數
+## 部署與環境變數（支援 Vercel 與 Netlify）
 1. 在 Supabase 建立專案後，於 SQL Editor 執行 `supabase/schema.sql`。
-2. 在 Netlify 站台設定以下環境變數：
-   - `SUPABASE_URL`
-   - `SUPABASE_SERVICE_ROLE_KEY`
-   - `ADMIN_PASSWORD`
-   - `RATE_LIMIT_SALT`（建議填入隨機長字串）
-3. 本機開發與驗證：
+2. **Vercel 部署（推薦）**：
+   - 於 Vercel 匯入 `cornming/veggie-menu`（會自動讀取 `vercel.json` 與 `api/` Serverless Functions）。
+   - 於 **Project Settings → Environment Variables** 設定以下 4 個環境變數：
+     - `SUPABASE_URL`
+     - `SUPABASE_SERVICE_ROLE_KEY`
+     - `ADMIN_PASSWORD`
+     - `RATE_LIMIT_SALT`（建議填入隨機長字串）
+3. **Netlify 部署（備用）**：
+   - 同樣設定上述 4 個環境變數，建置設定位於 `netlify.toml`。
+4. 本機開發與驗證：
    - `npm test -- --run`
    - `npm run build`
