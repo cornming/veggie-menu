@@ -1,0 +1,421 @@
+import {
+  AiBatchResponseSchema,
+  AiRecipeResponseSchema,
+  AiSingleDishResponseSchema,
+} from './schemas';
+import { DIET_RULES, MEAL_LABELS } from './dietRules';
+import { VEGETARIAN_DIET_GUIDELINES } from './healthGuidelines';
+import type {
+  AiConfig,
+  Dish,
+  DishRecipe,
+  MealType,
+  MenuDay,
+  MenuSettings,
+} from './types';
+
+export interface AiPreset {
+  id: string;
+  label: string;
+  baseUrl: string;
+  suggestedModel: string;
+  note: string;
+}
+
+export const AI_PRESETS: AiPreset[] = [
+  {
+    id: 'gemini',
+    label: 'Google Gemini（免費額度優先）',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    suggestedModel: 'gemini-2.5-flash',
+    note: '可於 Google AI Studio 免費申請 API Key，支援瀏覽器直連。',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    suggestedModel: 'gpt-4o-mini',
+    note: '需有 OpenAI API 儲值額度。',
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    suggestedModel: 'google/gemini-2.5-flash',
+    note: '單一 Key 可切換多種模型，支援瀏覽器直接呼叫。',
+  },
+  {
+    id: 'ollama',
+    label: 'Ollama 本機模型',
+    baseUrl: 'http://localhost:11434/v1',
+    suggestedModel: 'qwen2.5:7b',
+    note: '完全免費離線，需於本機啟動 Ollama 並允許 CORS（OLLAMA_ORIGINS=*）。',
+  },
+];
+
+export const DEFAULT_AI_CONFIG: AiConfig = {
+  presetId: 'gemini',
+  baseUrl: AI_PRESETS[0].baseUrl,
+  apiKey: '',
+  model: AI_PRESETS[0].suggestedModel,
+};
+
+interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+function normalizeBaseUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
+
+function extractJsonText(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced && fenced[1]) {
+    return fenced[1].trim();
+  }
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1);
+  }
+  return trimmed;
+}
+
+function makeDishId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `dish-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export async function callChatCompletion(
+  config: AiConfig,
+  messages: ChatMessage[],
+  expectJson: boolean,
+): Promise<string> {
+  const baseUrl = normalizeBaseUrl(config.baseUrl);
+  if (!baseUrl) {
+    throw new Error('請先至「AI 設定」填寫 API Base URL。');
+  }
+  if (!config.model.trim()) {
+    throw new Error('請先至「AI 設定」填寫模型名稱。');
+  }
+  const isLocal = baseUrl.includes('localhost') || baseUrl.includes('127.0.0.1');
+  if (!config.apiKey.trim() && !isLocal) {
+    throw new Error('請先至「AI 設定」填入 API Key（本機 Ollama 除外）。');
+  }
+
+  const endpoint = `${baseUrl}/chat/completions`;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (config.apiKey.trim()) {
+    headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+  }
+
+  const doRequest = async (useJsonFormat: boolean): Promise<Response> => {
+    const payload: Record<string, unknown> = {
+      model: config.model.trim(),
+      messages,
+      temperature: 0.7,
+    };
+    if (useJsonFormat) {
+      payload.response_format = { type: 'json_object' };
+    }
+    try {
+      return await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `無法連線至 AI 服務（可能被瀏覽器 CORS 阻擋或網路離線）：${msg}。建議改用支援瀏覽器直連的 Gemini / OpenRouter，或為本機 Ollama 設定 OLLAMA_ORIGINS=*。`,
+      );
+    }
+  };
+
+  let res = await doRequest(expectJson);
+  if (expectJson && res.status === 400) {
+    // 部分 OpenAI 相容端點不支援 response_format: json_object，自動降級重試
+    res = await doRequest(false);
+  }
+
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('API Key 驗證失敗（401/403），請檢查 Key 是否正確、未過期或仍有權限。');
+  }
+  if (res.status === 429) {
+    throw new Error('已達 AI 服務頻率或額度上限（429），請稍候再試或更換模型／API Key。');
+  }
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`AI 服務回應錯誤（HTTP ${res.status}）：${errText.slice(0, 200)}`);
+  }
+
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const content = data?.choices?.[0]?.message?.content;
+  if (!content || typeof content !== 'string') {
+    throw new Error('AI 回傳格式異常，找不到回覆內容。');
+  }
+  return content;
+}
+
+export async function testAiConnection(config: AiConfig): Promise<string> {
+  const reply = await callChatCompletion(
+    config,
+    [
+      {
+        role: 'user',
+        content: '請只回覆「連線成功」四個字。',
+      },
+    ],
+    false,
+  );
+  return reply.trim();
+}
+
+function buildDietAndHealthSystemPrompt(settings: MenuSettings): string {
+  const dietRule = DIET_RULES[settings.dietType];
+  const guidelinesText = VEGETARIAN_DIET_GUIDELINES.map(
+    (g) => `${g.number}. ${g.title}：${g.detail}`,
+  ).join('\n');
+
+  const budgetLabels = {
+    budget: '省錢平價（善用豆腐、豆干、高麗菜、當季平價蔬果）',
+    normal: '一般家常',
+    generous: '寬裕精緻（可搭配特色菇類、堅果、植物蛋白食材）',
+  };
+
+  const goalText = settings.goals.length > 0 ? settings.goals.join('、') : '均衡營養';
+  const avoidText = settings.avoid.length > 0 ? settings.avoid.join('、') : '無特別忌口';
+  const timeText = settings.timeLimit > 0 ? `每餐烹調盡量在 ${settings.timeLimit} 分鐘內完成` : '不限烹調時間';
+  const dishesRule =
+    settings.dishesPerMeal === 'auto'
+      ? '自動分配（早餐約 1-2 道，午晚餐約 3-4 道，點心 1 道）'
+      : `每餐固定 ${settings.dishesPerMeal} 道菜`;
+
+  return `你是台灣專業素食營養師與家常主廚，請全程使用正體中文（台灣常用詞彙）規劃素食菜單。
+
+【嚴格素食規定】
+${dietRule.promptRule}
+所有菜名、簡介、食材與「今日小建議」都必須 100% 遵守上述素食類型！例如全素絕對不可以出現蛋、奶或建議吃水煮蛋；非五辛素絕對不可出現蔥、蒜、韭、洋蔥、米酒、料理酒、味醂。
+
+【健康飲食指導原則（衛福部國民健康署素食飲食指標 8 項）】
+${guidelinesText}
+
+【規劃參數】
+- 素食類型：${dietRule.label}
+- 用餐人數：${settings.servings} 人份
+- 忌口／過敏食材：${avoidText}
+- 料理時間：${timeText}
+- 預算等級：${budgetLabels[settings.budget]}
+- 營養目標：${goalText}
+- 每餐道數：${dishesRule}
+${settings.prompt.trim() ? `- 使用者特別要求：${settings.prompt.trim()}` : '- 模式：交由 AI 自由搭配營養均衡且不單調的家常菜單'}
+
+請務必只回傳純 JSON，不要附加任何 markdown 說明文字。`;
+}
+
+function addDaysToIso(startDate: string, offset: number): string {
+  const base = new Date(`${startDate}T00:00:00`);
+  if (Number.isNaN(base.getTime())) return startDate;
+  base.setDate(base.getDate() + offset);
+  const y = base.getFullYear();
+  const m = String(base.getMonth() + 1).padStart(2, '0');
+  const d = String(base.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export async function generateMenuBatch(
+  config: AiConfig,
+  settings: MenuSettings,
+  startDayIndex: number,
+  batchCount: number,
+  startDate?: string,
+): Promise<MenuDay[]> {
+  const mealsDesc = settings.meals.map((m) => `${m}(${MEAL_LABELS[m]})`).join('、');
+  const systemPrompt = buildDietAndHealthSystemPrompt(settings);
+  const userPrompt = `請規劃第 ${startDayIndex} 天到第 ${startDayIndex + batchCount - 1} 天（共 ${batchCount} 天）的素食菜單。
+每天包含餐次：${mealsDesc}。
+
+請嚴格依照以下 JSON 格式輸出：
+{
+  "days": [
+    {
+      "dayIndex": ${startDayIndex},
+      "meals": [
+        {
+          "type": "${settings.meals[0]}",
+          "dishes": [
+            {
+              "name": "菜名",
+              "desc": "一句簡短誘人的菜色說明",
+              "ingredients": ["主要食材1", "主要食材2"]
+            }
+          ]
+        }
+      ],
+      "tip": "今日小建議（1-2 句）：依當天菜色指出可能偏少或可強化的營養重點，並給出符合「${DIET_RULES[settings.dietType].label}」的具體補充方式（例如蛋白質搭配、深色蔬菜、堅果或當季水果）"
+    }
+  ]
+}`;
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const raw = await callChatCompletion(
+        config,
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        true,
+      );
+      const parsedJson = JSON.parse(extractJsonText(raw));
+      const validated = AiBatchResponseSchema.parse(parsedJson);
+
+      return validated.days.map((d, idx) => {
+        const dayIndex = startDayIndex + idx;
+        return {
+          dayIndex,
+          date: startDate ? addDaysToIso(startDate, dayIndex - 1) : undefined,
+          meals: d.meals.map((m) => ({
+            type: m.type,
+            dishes: m.dishes.map((dish) => ({
+              id: makeDishId(),
+              name: dish.name.trim(),
+              desc: dish.desc.trim(),
+              ingredients: dish.ingredients.map((s) => s.trim()).filter(Boolean),
+            })),
+          })),
+          tip: d.tip.trim(),
+        };
+      });
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError instanceof Error
+    ? new Error(`菜單 JSON 解析或驗證失敗：${lastError.message}`)
+    : new Error('菜單 JSON 解析失敗');
+}
+
+export async function generateMenuSummary(
+  config: AiConfig,
+  settings: MenuSettings,
+  days: MenuDay[],
+): Promise<string> {
+  const dishNames = days
+    .map(
+      (d) =>
+        `第${d.dayIndex}天：${d.meals
+          .flatMap((m) => m.dishes.map((dish) => dish.name))
+          .join('、')}`,
+    )
+    .join('\n');
+
+  const dietLabel = DIET_RULES[settings.dietType].label;
+  const reply = await callChatCompletion(
+    config,
+    [
+      {
+        role: 'system',
+        content: `你是台灣素食營養師，請使用正體中文，依據衛福部國民健康署「素食飲食指標 8 項」，針對這份「${dietLabel}」菜單給予 3–4 句整體營養評估與實用總結建議。建議補充的食材必須完全符合「${dietLabel}」。`,
+      },
+      {
+        role: 'user',
+        content: `以下是本次規劃共 ${days.length} 天的菜名清單：\n${dishNames}\n\n請寫出一段精簡溫暖的整體飲食建議總結（純文字即可，不需 JSON）。`,
+      },
+    ],
+    false,
+  );
+  return reply.trim();
+}
+
+export async function regenerateDish(
+  config: AiConfig,
+  settings: MenuSettings,
+  mealType: MealType,
+  currentDish: Dish,
+  existingNames: string[],
+): Promise<Dish> {
+  const systemPrompt = buildDietAndHealthSystemPrompt(settings);
+  const userPrompt = `請幫「${MEAL_LABELS[mealType]}」更換一道新的素食菜色，取代原本的「${currentDish.name}」。
+請避開以下同日／同餐已有菜色：${existingNames.join('、') || '無'}。
+回傳純 JSON：
+{
+  "name": "新菜名",
+  "desc": "一句簡介",
+  "ingredients": ["主要食材1", "主要食材2"]
+}`;
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const raw = await callChatCompletion(
+        config,
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        true,
+      );
+      const parsed = AiSingleDishResponseSchema.parse(JSON.parse(extractJsonText(raw)));
+      return {
+        id: makeDishId(),
+        name: parsed.name.trim(),
+        desc: parsed.desc.trim(),
+        ingredients: parsed.ingredients.map((s) => s.trim()).filter(Boolean),
+      };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('更換菜色失敗');
+}
+
+export async function generateDishRecipe(
+  config: AiConfig,
+  settings: MenuSettings,
+  dish: Dish,
+): Promise<DishRecipe> {
+  const systemPrompt = buildDietAndHealthSystemPrompt(settings);
+  const userPrompt = `請為「${dish.name}」設計詳細素食做法（供 ${settings.servings} 人份）。
+參考食材：${dish.ingredients.join('、') || '依菜名自行搭配'}。
+${dish.desc ? `菜色說明：${dish.desc}` : ''}
+請務必確保所有調味料與步驟皆符合「${DIET_RULES[settings.dietType].label}」。
+回傳純 JSON：
+{
+  "servings": ${settings.servings},
+  "timeMinutes": 20,
+  "steps": ["步驟1（含建議食材份量）", "步驟2", "步驟3"]
+}`;
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const raw = await callChatCompletion(
+        config,
+        [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        true,
+      );
+      const parsed = AiRecipeResponseSchema.parse(JSON.parse(extractJsonText(raw)));
+      return {
+        servings: parsed.servings ?? settings.servings,
+        timeMinutes: parsed.timeMinutes,
+        steps: parsed.steps.map((s) => s.trim()).filter(Boolean),
+      };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('產生食譜失敗');
+}

@@ -1,0 +1,58 @@
+[build]
+  command = "npm test -- --run && npm run build"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[[edge_functions]]
+  path = "/board/*"
+  function = "og-board"
+
+[[redirects]]
+  from = "/api/posts/:id/like"
+  to = "/.netlify/functions/post-like"
+  status = 200
+
+[[redirects]]
+  from = "/api/posts/:id/comments"
+  to = "/.netlify/functions/post-comments"
+  status = 200
+
+[[redirects]]
+  from = "/api/posts/:id"
+  to = "/.netlify/functions/post-detail"
+  status = 200
+
+[[redirects]]
+  from = "/api/posts"
+  to = "/.netlify/functions/posts"
+  status = 200
+
+[[redirects]]
+  from = "/api/comments/:id"
+  to = "/.netlify/functions/comment-detail"
+  status = 200
+
+[[redirects]]
+  from = "/api/report"
+  to = "/.netlify/functions/report"
+  status = 200
+
+[[redirects]]
+  from = "/api/private-links/:id"
+  to = "/.netlify/functions/private-links"
+  status = 200
+
+[[redirects]]
+  from = "/api/private-links"
+  to = "/.netlify/functions/private-links"
+  status = 200
+
+[[redirects]]
+  from = "/api/admin/*"
+  to = "/.netlify/functions/admin"
+  status = 200
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
