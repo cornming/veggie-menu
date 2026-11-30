@@ -120,7 +120,7 @@ export function buildSearchText(
 
 export function stripDatesFromMenu<
   T extends {
-    days: Array<{ dayIndex: number; date?: string; meals: unknown[]; tip?: string }>;
+    days: Array<{ dayIndex?: number; date?: string; meals?: unknown[]; tip?: string }>;
   },
 >(content: T): T {
   return {
