@@ -116,7 +116,7 @@ export function DishCard({
       name: editName.trim(),
       desc: editDesc.trim(),
       ingredients: editIngredients
-        .split(/[,，、\s]+/)
+        .split(/[,，、\n]+/)
         .map((s) => s.trim())
         .filter(Boolean),
     });

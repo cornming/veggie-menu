@@ -55,7 +55,7 @@ function MealBucket({
       name: newName.trim(),
       desc: newDesc.trim(),
       ingredients: newIngs
-        .split(/[,，、\s]+/)
+        .split(/[,，、\n]+/)
         .map((s) => s.trim())
         .filter(Boolean),
     });
