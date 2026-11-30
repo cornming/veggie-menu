@@ -45,6 +45,13 @@ export const AI_PRESETS: AiPreset[] = [
     note: '單一 Key 可切換多種模型，支援瀏覽器直接呼叫。',
   },
   {
+    id: 'azure',
+    label: 'Azure AI Foundry / Azure OpenAI',
+    baseUrl: 'https://<資源名稱>.openai.azure.com/openai/v1',
+    suggestedModel: 'gpt-4.1',
+    note: '請將 <資源名稱> 改為你的 Azure AI Foundry 資源名稱，模型名稱填寫 Deployment 名稱。',
+  },
+  {
     id: 'ollama',
     label: 'Ollama 本機模型',
     baseUrl: 'http://localhost:11434/v1',
@@ -107,12 +114,18 @@ export async function callChatCompletion(
     throw new Error('請先至「AI 設定」填入 API Key（本機 Ollama 除外）。');
   }
 
-  const endpoint = `${baseUrl}/chat/completions`;
+  const endpoint = baseUrl.includes('/chat/completions')
+    ? baseUrl
+    : `${baseUrl}/chat/completions`;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
   if (config.apiKey.trim()) {
-    headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+    if (baseUrl.includes('.azure.com')) {
+      headers['api-key'] = config.apiKey.trim();
+    } else {
+      headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+    }
   }
 
   const doRequest = async (useJsonFormat: boolean): Promise<Response> => {
