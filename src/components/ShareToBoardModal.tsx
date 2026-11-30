@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Share2, X } from 'lucide-react';
 import { createPost } from '../lib/apiClient';
-import { savePostManagePassword } from '../lib/storage';
+import { loadSavedNickname, saveNickname, savePostManagePassword } from '../lib/storage';
 import type { LocalMenuRecord } from '../lib/types';
 
 interface ShareToBoardModalProps {
@@ -14,7 +14,7 @@ const SUGGESTED_TAGS = ['快速', '便當', '省錢', '高蛋白', '學生', '�
 
 export function ShareToBoardModal({ record, onClose, onSuccess }: ShareToBoardModalProps) {
   const [title, setTitle] = useState(record.title);
-  const [nickname, setNickname] = useState('');
+  const [nickname, setNickname] = useState(() => loadSavedNickname());
   const [description, setDescription] = useState('');
   const [tags, setTags] = useState<string[]>([]);
   const [customTag, setCustomTag] = useState('');
@@ -22,6 +22,14 @@ export function ShareToBoardModal({ record, onClose, onSuccess }: ShareToBoardMo
   const [managePassword, setManagePassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const toggleTag = (tag: string) => {
     setTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]));
@@ -62,6 +70,7 @@ export function ShareToBoardModal({ record, onClose, onSuccess }: ShareToBoardMo
         managePassword,
         content: record.data,
       });
+      saveNickname(nickname);
       savePostManagePassword(res.id, managePassword);
       onSuccess(res.id);
     } catch (err) {
@@ -72,7 +81,15 @@ export function ShareToBoardModal({ record, onClose, onSuccess }: ShareToBoardMo
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="分享至菜單佈告欄">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="分享至菜單佈告欄"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <form className="modal-panel stack-md" onSubmit={handleSubmit}>
         <div className="row-between">
           <div className="row-wrap">

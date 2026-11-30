@@ -8,9 +8,11 @@ import {
   MessageSquare,
   Pencil,
   Share2,
+  ShoppingBasket,
   Trash2,
 } from 'lucide-react';
 import { DayCard } from '../components/DayCard';
+import { ShoppingListModal } from '../components/ShoppingListModal';
 import { generateDishRecipe } from '../lib/aiClient';
 import {
   createComment,
@@ -29,8 +31,10 @@ import {
   getPostManagePassword,
   loadAiConfig,
   loadMenus,
+  loadSavedNickname,
   saveCommentDeleteToken,
   saveMenus,
+  saveNickname,
   setActiveMenuId,
 } from '../lib/storage';
 import type { BoardComment, BoardPostDetail, Dish, MealType } from '../lib/types';
@@ -54,10 +58,11 @@ export function BoardDetailPage() {
   const [editTitle, setEditTitle] = useState('');
   const [editDesc, setEditDesc] = useState('');
 
-  // 留言
-  const [commentNick, setCommentNick] = useState('');
+  // 留言與預覽採買清單
+  const [commentNick, setCommentNick] = useState(() => loadSavedNickname());
   const [commentBody, setCommentBody] = useState('');
   const [commentBusy, setCommentBusy] = useState(false);
+  const [showShoppingPreview, setShowShoppingPreview] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -180,6 +185,7 @@ export function BoardDetailPage() {
         body: commentBody.trim(),
       });
       saveCommentDeleteToken(res.comment.id, res.deleteToken);
+      saveNickname(commentNick);
       setComments((prev) => [...prev, res.comment]);
       setCommentBody('');
     } catch (err) {
@@ -418,6 +424,13 @@ export function BoardDetailPage() {
           <div className="row-wrap">
             <button
               type="button"
+              className="btn btn-sm"
+              onClick={() => setShowShoppingPreview(true)}
+            >
+              <ShoppingBasket size={14} /> 預覽採買清單
+            </button>
+            <button
+              type="button"
               className={`btn btn-sm ${post.liked_by_me ? 'btn-accent' : ''}`}
               onClick={handleLike}
             >
@@ -529,6 +542,14 @@ export function BoardDetailPage() {
           )}
         </div>
       </section>
+
+      {showShoppingPreview && (
+        <ShoppingListModal
+          menuId={`board-preview-${post.id}`}
+          days={post.content.days}
+          onClose={() => setShowShoppingPreview(false)}
+        />
+      )}
     </div>
   );
 }

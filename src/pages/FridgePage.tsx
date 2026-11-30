@@ -459,7 +459,27 @@ export function FridgePage() {
         </div>
       </section>
 
-      {error && <div className="alert alert-danger">{error}</div>}
+      {error && (
+        <div className="alert alert-danger row-between">
+          <span>{error}</span>
+          <div className="row-wrap">
+            {(error.includes('AI 設定') || error.includes('API Key')) && (
+              <Link to="/settings" className="btn btn-sm btn-primary">
+                立即前往 AI 設定 →
+              </Link>
+            )}
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: '26px', height: '26px' }}
+              aria-label="關閉錯誤"
+              onClick={() => setError('')}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 步驟 1：輸入冰箱現有食材 */}
       {step === 1 && (

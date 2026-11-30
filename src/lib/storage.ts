@@ -23,6 +23,7 @@ const KEYS = {
   shoppingPrices: 'vm_shopping_prices_v1',
   lastMenuSettings: 'vm_last_menu_settings_v1',
   fridgeDraft: 'vm_fridge_draft_v1',
+  nickname: 'vm_nickname_v1',
 };
 
 export interface FridgeDraft {
@@ -327,6 +328,24 @@ export function saveFridgeDraft(draft: FridgeDraft): void {
 export function clearFridgeDraft(): void {
   try {
     localStorage.removeItem(KEYS.fridgeDraft);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadSavedNickname(): string {
+  try {
+    return localStorage.getItem(KEYS.nickname) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveNickname(nickname: string): void {
+  const trimmed = nickname.trim();
+  if (!trimmed) return;
+  try {
+    localStorage.setItem(KEYS.nickname, trimmed);
   } catch {
     // ignore
   }

@@ -11,7 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { checkDishViolations } from '../lib/dietRules';
-import { getCommentDeleteToken } from '../lib/storage';
+import { getCommentDeleteToken, loadSavedNickname, saveNickname } from '../lib/storage';
 import type { BoardComment, DietType, Dish } from '../lib/types';
 
 interface DishCardProps {
@@ -51,7 +51,7 @@ export function DishCard({
   const [recipeStepIndex, setRecipeStepIndex] = useState(0);
   const [showDiscuss, setShowDiscuss] = useState(false);
   const [noteInput, setNoteInput] = useState(dish.note ?? '');
-  const [discussNick, setDiscussNick] = useState('');
+  const [discussNick, setDiscussNick] = useState(() => loadSavedNickname());
   const [discussBody, setDiscussBody] = useState('');
   const [discussBusy, setDiscussBusy] = useState(false);
   const [replacing, setReplacing] = useState(false);
@@ -139,6 +139,7 @@ export function DishCard({
     setDiscussBusy(true);
     try {
       await onAddDishComment(dish.id, discussNick.trim(), discussBody.trim());
+      saveNickname(discussNick);
       setDiscussBody('');
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : '送出建議失敗');

@@ -11,9 +11,11 @@ import {
 } from '@dnd-kit/core';
 import { toPng } from 'html-to-image';
 import {
+  CalendarCheck,
   Download,
   Image as ImageIcon,
   Link2,
+  Pencil,
   Printer,
   RotateCcw,
   Share2,
@@ -21,6 +23,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { DayCard } from '../components/DayCard';
 import { HealthGuidelinesCard } from '../components/HealthGuidelinesCard';
@@ -34,7 +37,7 @@ import {
   regenerateDish,
 } from '../lib/aiClient';
 import { createPrivateLink } from '../lib/apiClient';
-import { DIET_RULES } from '../lib/dietRules';
+import { DIET_RULES, MEAL_LABELS } from '../lib/dietRules';
 import {
   addDatesToMenu,
   createLocalMenuRecord,
@@ -70,9 +73,16 @@ export function HomePage() {
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [showShoppingModal, setShowShoppingModal] = useState(false);
+  const [shoppingInitial, setShoppingInitial] = useState<{
+    mode: 'week' | 'day';
+    day: 'all' | number;
+  }>({ mode: 'week', day: 'all' });
   const [showShareModal, setShowShareModal] = useState(false);
   const [privateLinkUrl, setPrivateLinkUrl] = useState('');
   const [exportingImg, setExportingImg] = useState(false);
+  const [dayFilter, setDayFilter] = useState<string>('all');
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const menuPrintRef = useRef<HTMLDivElement | null>(null);
@@ -84,6 +94,27 @@ export function HomePage() {
   );
 
   const activeMenu = menus.find((m) => m.id === activeId) ?? null;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayDay = activeMenu?.data.days.find((d) => d.date === todayIso) ?? null;
+
+  const filteredDays = (() => {
+    if (!activeMenu) return [];
+    if (dayFilter === 'all') return activeMenu.data.days;
+    if (dayFilter === 'today' && todayDay) {
+      return activeMenu.data.days.filter((d) => d.dayIndex === todayDay.dayIndex);
+    }
+    if (dayFilter.startsWith('day:')) {
+      const target = Number(dayFilter.slice(4));
+      return activeMenu.data.days.filter((d) => d.dayIndex === target);
+    }
+    if (dayFilter.startsWith('week:')) {
+      const weekNum = Number(dayFilter.slice(5));
+      return activeMenu.data.days.filter((d) => Math.ceil(d.dayIndex / 7) === weekNum);
+    }
+    return activeMenu.data.days;
+  })();
+
+  const totalWeeks = activeMenu ? Math.ceil(activeMenu.data.days.length / 7) : 0;
 
   useEffect(() => {
     saveMenus(menus);
@@ -530,6 +561,8 @@ export function HomePage() {
               onChange={(e) => {
                 setActiveId(e.target.value);
                 setShowNewForm(false);
+                setDayFilter('all');
+                setEditingTitle(false);
               }}
               aria-label="切換本機菜單"
             >
@@ -583,8 +616,41 @@ export function HomePage() {
       {progressText && (
         <div className="alert alert-success no-print">{progressText}</div>
       )}
-      {statusMsg && <div className="alert alert-success no-print">{statusMsg}</div>}
-      {errorMsg && <div className="alert alert-danger no-print">{errorMsg}</div>}
+      {statusMsg && (
+        <div className="alert alert-success row-between no-print">
+          <span>{statusMsg}</span>
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: '26px', height: '26px' }}
+            aria-label="關閉訊息"
+            onClick={() => setStatusMsg('')}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+      {errorMsg && (
+        <div className="alert alert-danger row-between no-print">
+          <span>{errorMsg}</span>
+          <div className="row-wrap">
+            {(errorMsg.includes('AI 設定') || errorMsg.includes('API Key')) && (
+              <Link to="/settings" className="btn btn-sm btn-primary">
+                前往 AI 設定 →
+              </Link>
+            )}
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: '26px', height: '26px' }}
+              aria-label="關閉錯誤"
+              onClick={() => setErrorMsg('')}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {failedBatches.length > 0 && (
         <div className="card stack-sm no-print">
@@ -608,11 +674,117 @@ export function HomePage() {
 
       {activeMenu && (
         <section className="stack-md">
+          {/* 今日廚房小助理 */}
+          {todayDay && (
+            <div className="card stack-sm no-print" style={{ borderColor: 'var(--primary)' }}>
+              <div className="row-between">
+                <div className="row-wrap">
+                  <CalendarCheck size={19} color="var(--primary)" />
+                  <strong style={{ fontSize: '1.05rem', color: 'var(--primary)' }}>
+                    今日廚房小助理 · 第 {todayDay.dayIndex} 天（{todayDay.date}）
+                  </strong>
+                </div>
+                <div className="row-wrap">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setShoppingInitial({ mode: 'day', day: todayDay.dayIndex });
+                      setShowShoppingModal(true);
+                    }}
+                  >
+                    <ShoppingBasket size={14} /> 今日採買清單
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() =>
+                      setDayFilter((prev) =>
+                        prev === `day:${todayDay.dayIndex}`
+                          ? 'all'
+                          : `day:${todayDay.dayIndex}`,
+                      )
+                    }
+                  >
+                    {dayFilter === `day:${todayDay.dayIndex}` ? '顯示全部天數' : '只看今天菜單'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="stack-sm" style={{ gap: '0.25rem' }}>
+                {todayDay.meals.map((m) => (
+                  <div key={m.type} style={{ fontSize: '0.9rem' }}>
+                    <span className="badge badge-accent" style={{ marginRight: '0.4rem' }}>
+                      {MEAL_LABELS[m.type]}
+                    </span>
+                    <span>
+                      {m.dishes.length > 0
+                        ? m.dishes.map((d) => d.name).join('、')
+                        : '尚未排菜'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {todayDay.tip && (
+                <div className="help-text" style={{ color: 'var(--primary)' }}>
+                  今日叮嚀：{todayDay.tip}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 菜單工具列 */}
           <div className="card stack-sm no-print">
             <div className="row-between">
               <div className="row-wrap">
-                <h1 style={{ fontSize: '1.35rem' }}>{activeMenu.title}</h1>
+                {editingTitle ? (
+                  <div className="row-wrap">
+                    <input
+                      className="input"
+                      style={{ width: '240px', padding: '0.32rem 0.6rem' }}
+                      value={titleDraft}
+                      onChange={(e) => setTitleDraft(e.target.value)}
+                      placeholder="輸入菜單名稱"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        if (titleDraft.trim()) {
+                          updateActiveMenu((rec) => ({ ...rec, title: titleDraft.trim() }));
+                        }
+                        setEditingTitle(false);
+                      }}
+                    >
+                      儲存
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setEditingTitle(false)}
+                    >
+                      取消
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <h1 style={{ fontSize: '1.35rem' }}>{activeMenu.title}</h1>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ width: '28px', height: '28px' }}
+                      title="重新命名菜單"
+                      aria-label="重新命名菜單"
+                      onClick={() => {
+                        setTitleDraft(activeMenu.title);
+                        setEditingTitle(true);
+                      }}
+                    >
+                      <Pencil size={13} />
+                    </button>
+                  </>
+                )}
                 <span className="badge">
                   {DIET_RULES[activeMenu.data.settings.dietType].label}
                 </span>
@@ -660,7 +832,10 @@ export function HomePage() {
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => setShowShoppingModal(true)}
+                onClick={() => {
+                  setShoppingInitial({ mode: 'week', day: 'all' });
+                  setShowShoppingModal(true);
+                }}
               >
                 <ShoppingBasket size={14} /> 採買清單
               </button>
@@ -698,6 +873,60 @@ export function HomePage() {
                 </span>
               </div>
             )}
+
+            {activeMenu.data.days.length > 1 && (
+              <div className="stack-sm" style={{ paddingTop: '0.25rem' }}>
+                <div className="pill-group">
+                  <button
+                    type="button"
+                    className={`pill ${dayFilter === 'all' ? 'selected' : ''}`}
+                    style={{ padding: '0.28rem 0.68rem', fontSize: '0.82rem' }}
+                    onClick={() => setDayFilter('all')}
+                  >
+                    全部（{activeMenu.data.days.length} 天）
+                  </button>
+                  {todayDay && (
+                    <button
+                      type="button"
+                      className={`pill ${dayFilter === 'today' ? 'selected' : ''}`}
+                      style={{ padding: '0.28rem 0.68rem', fontSize: '0.82rem' }}
+                      onClick={() => setDayFilter('today')}
+                    >
+                      今天（第 {todayDay.dayIndex} 天）
+                    </button>
+                  )}
+                  {totalWeeks > 1 &&
+                    Array.from({ length: totalWeeks }, (_, idx) => idx + 1).map((w) => (
+                      <button
+                        key={w}
+                        type="button"
+                        className={`pill ${dayFilter === `week:${w}` ? 'selected' : ''}`}
+                        style={{ padding: '0.28rem 0.68rem', fontSize: '0.82rem' }}
+                        onClick={() => setDayFilter(`week:${w}`)}
+                      >
+                        第 {w} 週
+                      </button>
+                    ))}
+                </div>
+                <div className="pill-group">
+                  {activeMenu.data.days.map((d) => (
+                    <button
+                      key={d.dayIndex}
+                      type="button"
+                      className={`pill ${dayFilter === `day:${d.dayIndex}` ? 'selected' : ''}`}
+                      style={{ padding: '0.22rem 0.56rem', fontSize: '0.78rem' }}
+                      onClick={() =>
+                        setDayFilter((prev) =>
+                          prev === `day:${d.dayIndex}` ? 'all' : `day:${d.dayIndex}`,
+                        )
+                      }
+                    >
+                      第 {d.dayIndex} 天
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 菜單主體（支援列印與匯出圖片） */}
@@ -715,7 +944,7 @@ export function HomePage() {
               onDragEnd={handleDragEnd}
             >
               <div className="days-grid">
-                {activeMenu.data.days.map((day) => (
+                {filteredDays.map((day) => (
                   <DayCard
                     key={day.dayIndex}
                     day={day}
@@ -741,6 +970,8 @@ export function HomePage() {
         <ShoppingListModal
           menuId={activeMenu.id}
           days={activeMenu.data.days}
+          initialViewMode={shoppingInitial.mode}
+          initialDay={shoppingInitial.day}
           onClose={() => setShowShoppingModal(false)}
         />
       )}

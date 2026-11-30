@@ -25,6 +25,13 @@ interface MenuSettingsFormProps {
 
 const GOAL_OPTIONS = ['高蛋白', '低醣', '高纖', '低鈉'];
 
+const QUICK_PROMPTS = [
+  '電鍋／一鍋到底',
+  '方便帶隔天便當',
+  '15 分鐘快手菜',
+  '少油少鹽減脂',
+];
+
 const DEFAULT_DRAFT: MenuFormDraft = {
   rangePreset: '7',
   customDays: 3,
@@ -399,6 +406,32 @@ export function MenuSettingsForm({
             給 AI 一些提示詞參考
           </button>
         </div>
+
+        <div className="row-wrap" style={{ marginBottom: '0.5rem' }}>
+          <span className="help-text">小助理常用提示：</span>
+          {QUICK_PROMPTS.map((snippet) => {
+            const active = aiMode === 'prompt' && prompt.includes(snippet);
+            return (
+              <button
+                key={snippet}
+                type="button"
+                className={`pill ${active ? 'selected' : ''}`}
+                style={{ padding: '0.24rem 0.65rem', fontSize: '0.8rem' }}
+                onClick={() => {
+                  setAiMode('prompt');
+                  setPrompt((prev) => {
+                    const trimmed = prev.trim();
+                    if (trimmed.includes(snippet)) return prev;
+                    return trimmed ? `${trimmed}、${snippet}` : snippet;
+                  });
+                }}
+              >
+                + {snippet}
+              </button>
+            );
+          })}
+        </div>
+
         {aiMode === 'prompt' && (
           <textarea
             className="textarea"

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, ShoppingBasket, X } from 'lucide-react';
 import { buildDailyShoppingList, buildWeeklyShoppingList } from '../lib/shoppingList';
 import {
@@ -12,6 +12,8 @@ import type { MenuDay } from '../lib/types';
 interface ShoppingListModalProps {
   menuId: string;
   days: MenuDay[];
+  initialViewMode?: 'week' | 'day';
+  initialDay?: 'all' | number;
   onClose: () => void;
 }
 
@@ -26,12 +28,19 @@ function formatMoney(n: number): string {
   return rounded.toLocaleString('zh-TW');
 }
 
-export function ShoppingListModal({ menuId, days, onClose }: ShoppingListModalProps) {
+export function ShoppingListModal({
+  menuId,
+  days,
+  initialViewMode = 'week',
+  initialDay = 'all',
+  onClose,
+}: ShoppingListModalProps) {
   const weeklyGroups = useMemo(() => buildWeeklyShoppingList(days), [days]);
   const dailyGroups = useMemo(() => buildDailyShoppingList(days), [days]);
 
-  const [viewMode, setViewMode] = useState<'week' | 'day'>('week');
-  const [selectedDay, setSelectedDay] = useState<'all' | number>('all');
+  const [viewMode, setViewMode] = useState<'week' | 'day'>(initialViewMode);
+  const [selectedDay, setSelectedDay] = useState<'all' | number>(initialDay);
+  const [hideChecked, setHideChecked] = useState(false);
 
   const [checked, setChecked] = useState<Record<string, boolean>>(() =>
     loadShoppingChecked(menuId),
@@ -40,6 +49,14 @@ export function ShoppingListModal({ menuId, days, onClose }: ShoppingListModalPr
     loadShoppingPrices(menuId),
   );
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const visibleGroups = useMemo(() => {
     if (viewMode === 'week') {
@@ -89,6 +106,19 @@ export function ShoppingListModal({ menuId, days, onClose }: ShoppingListModalPr
     });
   };
 
+  const handleUncheckVisible = () => {
+    setChecked((prev) => {
+      const next = { ...prev };
+      for (const group of visibleGroups) {
+        for (const item of group.items) {
+          delete next[`${group.groupKey}:${item.name}`];
+        }
+      }
+      saveShoppingChecked(menuId, next);
+      return next;
+    });
+  };
+
   const handlePriceChange = (key: string, value: string) => {
     setPrices((prev) => {
       const next = { ...prev, [key]: value };
@@ -115,7 +145,15 @@ export function ShoppingListModal({ menuId, days, onClose }: ShoppingListModalPr
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="採買清單">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="採買清單"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="modal-panel stack-md" style={{ maxWidth: '720px' }}>
         <div className="row-between">
           <div className="row-wrap">
@@ -127,7 +165,7 @@ export function ShoppingListModal({ menuId, days, onClose }: ShoppingListModalPr
           </button>
         </div>
 
-        {/* 檢視模式切換 + 依天篩選 */}
+        {/* 檢視模式切換 + 賣場操作列 */}
         <div className="stack-sm">
           <div className="row-between">
             <div className="pill-group" role="tablist" aria-label="採買檢視模式">
@@ -147,10 +185,25 @@ export function ShoppingListModal({ menuId, days, onClose }: ShoppingListModalPr
               </button>
             </div>
 
-            <button type="button" className="btn btn-sm" onClick={handleCopyAll}>
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-              {copied ? '已複製清單' : '複製文字清單'}
-            </button>
+            <div className="row-wrap">
+              <button
+                type="button"
+                className={`pill ${hideChecked ? 'selected' : ''}`}
+                style={{ padding: '0.32rem 0.72rem', fontSize: '0.84rem' }}
+                onClick={() => setHideChecked((v) => !v)}
+              >
+                只看未買項目
+              </button>
+              {summary.checkedItems > 0 && (
+                <button type="button" className="btn btn-sm" onClick={handleUncheckVisible}>
+                  取消全部勾選
+                </button>
+              )}
+              <button type="button" className="btn btn-sm" onClick={handleCopyAll}>
+                {copied ? <Check size={14} /> : <Copy size={14} />}
+                {copied ? '已複製清單' : '複製文字清單'}
+              </button>
+            </div>
           </div>
 
           {viewMode === 'day' && dailyGroups.length > 0 && (
@@ -211,6 +264,9 @@ export function ShoppingListModal({ menuId, days, onClose }: ShoppingListModalPr
                 groupAllTotal += price;
                 if (checked[key]) groupCheckedTotal += price;
               }
+              const displayedItems = hideChecked
+                ? group.items.filter((item) => !checked[`${group.groupKey}:${item.name}`])
+                : group.items;
 
               return (
                 <div key={group.groupKey} className="card-soft stack-sm">
@@ -225,9 +281,13 @@ export function ShoppingListModal({ menuId, days, onClose }: ShoppingListModalPr
 
                   {group.items.length === 0 ? (
                     <span className="help-text">這一天／這一週的菜色尚未填入食材。</span>
+                  ) : displayedItems.length === 0 ? (
+                    <span className="help-text" style={{ color: 'var(--primary)' }}>
+                      此區間項目已全數購買完成！
+                    </span>
                   ) : (
                     <div className="stack-sm">
-                      {group.items.map((item) => {
+                      {displayedItems.map((item) => {
                         const key = `${group.groupKey}:${item.name}`;
                         const isDone = Boolean(checked[key]);
                         return (
