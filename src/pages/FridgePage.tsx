@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -14,25 +14,31 @@ import {
 } from 'lucide-react';
 import { DayCard } from '../components/DayCard';
 import {
+  generateDishIllustration,
   generateDishRecipe,
   generateFridgeMenu,
+  getSuggestedImageModelForConfig,
   recognizeFridgeIngredients,
   regenerateDish,
 } from '../lib/aiClient';
 import { DIET_RULES, MEAL_LABELS } from '../lib/dietRules';
+import { deleteDishImage, loadDishImages, saveDishImage } from '../lib/dishImageStore';
 import { compressImageToDataUrl } from '../lib/imageUtils';
 import {
   clearFridgeDraft,
   createLocalMenuRecord,
+  getLocalTodayIso,
   loadAiConfig,
   loadFridgeDraft,
   loadLastMenuFormDraft,
   loadMenus,
+  saveAiConfig,
   saveFridgeDraft,
   saveMenus,
   setActiveMenuId,
 } from '../lib/storage';
 import type {
+  AiConfig,
   DietType,
   Dish,
   FridgeMenuResult,
@@ -86,6 +92,9 @@ export function FridgePage() {
   const [strictMode, setStrictMode] = useState<FridgeStrictMode>(
     savedFridge?.strictMode ?? 'fridge_only',
   );
+  const [avoidText, setAvoidText] = useState<string>(
+    savedFridge?.avoidText ?? savedForm?.avoidText ?? '',
+  );
   const [prompt, setPrompt] = useState<string>(savedFridge?.prompt ?? '');
 
   const [generating, setGenerating] = useState(false);
@@ -97,12 +106,40 @@ export function FridgePage() {
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
 
-  const aiConfig = loadAiConfig();
+  const [aiConfig, setAiConfig] = useState<AiConfig>(() => loadAiConfig());
+  const [dishImages, setDishImages] = useState<Record<string, string>>({});
   const hasAiKey = Boolean(
     aiConfig.apiKey.trim() ||
       aiConfig.baseUrl.includes('localhost') ||
       aiConfig.baseUrl.includes('127.0.0.1'),
   );
+  const hasImageModelReady = Boolean((aiConfig.imageModel ?? '').trim());
+  const suggestedImageModel = useMemo(
+    () => getSuggestedImageModelForConfig(aiConfig),
+    [aiConfig],
+  );
+
+  const resultDishIdsKey = useMemo(() => {
+    if (!result) return '';
+    return result.menu.days
+      .flatMap((d) => d.meals.flatMap((m) => m.dishes.map((dish) => dish.id)))
+      .join(',');
+  }, [result]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!resultDishIdsKey) {
+      setDishImages({});
+      return;
+    }
+    const ids = resultDishIdsKey.split(',').filter(Boolean);
+    void loadDishImages(ids).then((loaded) => {
+      if (!cancelled) setDishImages(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [resultDishIdsKey]);
 
   useEffect(() => {
     saveFridgeDraft({
@@ -113,9 +150,10 @@ export function FridgePage() {
       servings,
       timeLimit,
       strictMode,
+      avoidText,
       prompt,
     });
-  }, [ingredients, dietType, scope, mealType, servings, timeLimit, strictMode, prompt]);
+  }, [ingredients, dietType, scope, mealType, servings, timeLimit, strictMode, avoidText, prompt]);
 
   const addIngredient = (raw: string) => {
     const items = raw
@@ -229,6 +267,11 @@ export function FridgePage() {
       return;
     }
 
+    const parsedAvoid = avoidText
+      .split(/[,，、\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
     setError('');
     setGenerating(true);
     try {
@@ -240,6 +283,7 @@ export function FridgePage() {
         servings,
         timeLimit,
         strictMode,
+        avoid: parsedAvoid,
         prompt,
       });
       setResult(res);
@@ -253,7 +297,7 @@ export function FridgePage() {
 
   const handleSaveToMyMenus = () => {
     if (!result) return;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getLocalTodayIso();
     const scopeLabel =
       scope === 'single_meal'
         ? MEAL_LABELS[mealType]
@@ -267,7 +311,12 @@ export function FridgePage() {
     navigate('/');
   };
 
-  const handleReplaceDish = async (dayIndex: number, mType: MealType, dish: Dish) => {
+  const handleReplaceDish = async (
+    dayIndex: number,
+    mType: MealType,
+    dish: Dish,
+    reason?: string,
+  ) => {
     if (!result) return;
     const currentConfig = loadAiConfig();
     const dayObj = result.menu.days.find((d) => d.dayIndex === dayIndex);
@@ -281,7 +330,15 @@ export function FridgePage() {
       mType,
       dish,
       existingNames,
+      reason,
     );
+    void deleteDishImage(dish.id);
+    setDishImages((prev) => {
+      if (!(dish.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[dish.id];
+      return next;
+    });
     setResult((prev) =>
       !prev
         ? prev
@@ -342,6 +399,13 @@ export function FridgePage() {
   };
 
   const handleDeleteDish = (dayIndex: number, mType: MealType, dishId: string) => {
+    void deleteDishImage(dishId);
+    setDishImages((prev) => {
+      if (!(dishId in prev)) return prev;
+      const next = { ...prev };
+      delete next[dishId];
+      return next;
+    });
     setResult((prev) =>
       !prev
         ? prev
@@ -394,6 +458,32 @@ export function FridgePage() {
     const currentConfig = loadAiConfig();
     const recipe = await generateDishRecipe(currentConfig, result.menu.settings, dish);
     handleUpdateDish(dayIndex, mType, { ...dish, recipe });
+  };
+
+  const handleGenerateDishImage = async (dish: Dish) => {
+    const currentConfig = loadAiConfig();
+    const dataUrl = await generateDishIllustration(currentConfig, dish, dietType);
+    await saveDishImage(dish.id, dataUrl);
+    setDishImages((prev) => ({ ...prev, [dish.id]: dataUrl }));
+  };
+
+  const handleQuickApplyImageModel = async (dish: Dish, modelId: string) => {
+    const nextConfig: AiConfig = { ...loadAiConfig(), imageModel: modelId };
+    saveAiConfig(nextConfig);
+    setAiConfig(nextConfig);
+    const dataUrl = await generateDishIllustration(nextConfig, dish, dietType);
+    await saveDishImage(dish.id, dataUrl);
+    setDishImages((prev) => ({ ...prev, [dish.id]: dataUrl }));
+  };
+
+  const handleRemoveDishImage = (dishId: string) => {
+    void deleteDishImage(dishId);
+    setDishImages((prev) => {
+      if (!(dishId in prev)) return prev;
+      const next = { ...prev };
+      delete next[dishId];
+      return next;
+    });
   };
 
   return (
@@ -812,6 +902,17 @@ export function FridgePage() {
           </div>
 
           <div>
+            <label className="label" htmlFor="fridge-avoid">忌口／過敏食材（選填，以逗號或空白分隔）</label>
+            <input
+              id="fridge-avoid"
+              className="input"
+              placeholder="例如：花生、香菜、苦瓜"
+              value={avoidText}
+              onChange={(e) => setAvoidText(e.target.value)}
+            />
+          </div>
+
+          <div>
             <label className="label" htmlFor="fridge-prompt">補充提示詞（選填）</label>
             <textarea
               id="fridge-prompt"
@@ -914,11 +1015,18 @@ export function FridgePage() {
                 dietType={dietType}
                 avoidList={result.menu.settings.avoid}
                 showDate={false}
+                dishImagesMap={dishImages}
+                hasAiKey={hasAiKey}
+                hasImageModelReady={hasImageModelReady}
+                suggestedImageModel={suggestedImageModel}
                 onAddDish={handleAddDish}
                 onReplaceDish={handleReplaceDish}
                 onUpdateDish={handleUpdateDish}
                 onDeleteDish={handleDeleteDish}
                 onFetchRecipe={handleFetchRecipe}
+                onGenerateDishImage={handleGenerateDishImage}
+                onRemoveDishImage={handleRemoveDishImage}
+                onQuickApplyImageModel={handleQuickApplyImageModel}
               />
             ))}
           </div>

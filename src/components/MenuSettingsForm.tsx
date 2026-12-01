@@ -3,6 +3,7 @@ import { AlertTriangle, RotateCcw, Sparkles, Wand2 } from 'lucide-react';
 import { DIET_RULES, MEAL_LABELS } from '../lib/dietRules';
 import {
   clearLastMenuFormDraft,
+  getLocalTodayIso,
   loadLastMenuFormDraft,
   saveLastMenuFormDraft,
   type MenuFormDraft,
@@ -53,7 +54,7 @@ export function MenuSettingsForm({
   onGenerateAi,
   onCreateBlank,
 }: MenuSettingsFormProps) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalTodayIso();
   const [hasSavedDraft, setHasSavedDraft] = useState(() => loadLastMenuFormDraft() !== null);
   const initialDraft: MenuFormDraft = (() => {
     const saved = loadLastMenuFormDraft();

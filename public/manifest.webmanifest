@@ -1,0 +1,26 @@
+{
+  "name": "智能素食菜單",
+  "short_name": "素食菜單",
+  "description": "依衛福部素食標示與國健署素食飲食指標規劃每日、每週與整月素食菜單，含冰箱清庫存與採買清單。",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#557153",
+  "background_color": "#faf7f0",
+  "lang": "zh-Hant-TW",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/og-cover.png",
+      "sizes": "1200x630",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

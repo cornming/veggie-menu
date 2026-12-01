@@ -1,55 +1,102 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Heart, Search, Tag } from 'lucide-react';
 import { fetchPosts, togglePostLike } from '../lib/apiClient';
 import { DIET_RULES, MEAL_LABELS } from '../lib/dietRules';
 import type { BoardPostSummary, DietType } from '../lib/types';
 
 const POPULAR_TAGS = ['快速', '便當', '省錢', '高蛋白', '學生', '電鍋料理'];
+const VALID_DIETS = new Set<string>(['vegan', 'ovo', 'lacto', 'ovo_lacto', 'five_pungent']);
+const VALID_DAYS = new Set<string>(['1', 'week', 'month']);
 
 export function BoardPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [posts, setPosts] = useState<BoardPostSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const [dietType, setDietType] = useState<DietType | ''>('');
-  const [daysRange, setDaysRange] = useState<'1' | 'week' | 'month' | ''>('');
-  const [tag, setTag] = useState('');
-  const [q, setQ] = useState('');
-  const [sort, setSort] = useState<'latest' | 'likes'>('latest');
-  const [page, setPage] = useState(1);
+  const rawDiet = searchParams.get('diet') || '';
+  const dietType: DietType | '' = VALID_DIETS.has(rawDiet) ? (rawDiet as DietType) : '';
+  const rawDays = searchParams.get('days') || '';
+  const daysRange: '1' | 'week' | 'month' | '' = VALID_DAYS.has(rawDays)
+    ? (rawDays as '1' | 'week' | 'month')
+    : '';
+  const tag = searchParams.get('tag') || '';
+  const q = searchParams.get('q') || '';
+  const sort: 'latest' | 'likes' = searchParams.get('sort') === 'likes' ? 'likes' : 'latest';
+  const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1);
 
-  const loadList = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const res = await fetchPosts({
-        dietType,
-        daysRange,
-        tag,
-        q,
-        sort,
-        page,
-      });
-      setPosts(res.posts);
-      setTotal(res.total);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '無法讀取佈告欄資料');
-    } finally {
-      setLoading(false);
+  const [qDraft, setQDraft] = useState(q);
+
+  useEffect(() => {
+    setQDraft(q);
+  }, [q]);
+
+  const updateQuery = (
+    updates: Partial<{
+      diet: string;
+      days: string;
+      tag: string;
+      q: string;
+      sort: string;
+      page: number;
+    }>,
+  ) => {
+    const next = new URLSearchParams(searchParams);
+    const entries: Array<[string, string | number | undefined]> = [
+      ['diet', updates.diet],
+      ['days', updates.days],
+      ['tag', updates.tag],
+      ['q', updates.q],
+      ['sort', updates.sort],
+      ['page', updates.page !== undefined ? (updates.page > 1 ? String(updates.page) : '') : undefined],
+    ];
+    for (const [k, v] of entries) {
+      if (v === undefined) continue;
+      const str = String(v).trim();
+      if (str) {
+        next.set(k, str);
+      } else {
+        next.delete(k);
+      }
     }
+    setSearchParams(next);
   };
 
   useEffect(() => {
+    let active = true;
+    const loadList = async () => {
+      setLoading(true);
+      setError('');
+      try {
+        const res = await fetchPosts({
+          dietType,
+          daysRange,
+          tag,
+          q,
+          sort,
+          page,
+        });
+        if (!active) return;
+        setPosts(res.posts);
+        setTotal(res.total);
+      } catch (err) {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : '無法讀取佈告欄資料');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
     void loadList();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dietType, daysRange, tag, sort, page]);
+    return () => {
+      active = false;
+    };
+  }, [dietType, daysRange, tag, q, sort, page]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setPage(1);
-    void loadList();
+    updateQuery({ q: qDraft, page: 1 });
   };
 
   const handleToggleLike = async (postId: string) => {
@@ -85,8 +132,14 @@ export function BoardPage() {
             <input
               className="input"
               placeholder="搜尋菜名、食材、標題或關鍵字…"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
+              value={qDraft}
+              onChange={(e) => {
+                const val = e.target.value;
+                setQDraft(val);
+                if (!val.trim() && q) {
+                  updateQuery({ q: '', page: 1 });
+                }
+              }}
             />
           </div>
           <button type="submit" className="btn btn-primary btn-sm">
@@ -102,8 +155,7 @@ export function BoardPage() {
               className="select"
               value={dietType}
               onChange={(e) => {
-                setDietType(e.target.value as DietType | '');
-                setPage(1);
+                updateQuery({ diet: e.target.value, page: 1 });
               }}
             >
               <option value="">全部素食類型</option>
@@ -122,8 +174,7 @@ export function BoardPage() {
               className="select"
               value={daysRange}
               onChange={(e) => {
-                setDaysRange(e.target.value as typeof daysRange);
-                setPage(1);
+                updateQuery({ days: e.target.value, page: 1 });
               }}
             >
               <option value="">全部天數</option>
@@ -140,8 +191,7 @@ export function BoardPage() {
               className="select"
               value={sort}
               onChange={(e) => {
-                setSort(e.target.value as 'latest' | 'likes');
-                setPage(1);
+                updateQuery({ sort: e.target.value, page: 1 });
               }}
             >
               <option value="latest">最新發布</option>
@@ -156,8 +206,7 @@ export function BoardPage() {
             type="button"
             className={`pill ${tag === '' ? 'selected' : ''}`}
             onClick={() => {
-              setTag('');
-              setPage(1);
+              updateQuery({ tag: '', page: 1 });
             }}
           >
             全部標籤
@@ -168,8 +217,7 @@ export function BoardPage() {
               type="button"
               className={`pill ${tag === t ? 'selected' : ''}`}
               onClick={() => {
-                setTag((prev) => (prev === t ? '' : t));
-                setPage(1);
+                updateQuery({ tag: tag === t ? '' : t, page: 1 });
               }}
             >
               #{t}
@@ -253,7 +301,7 @@ export function BoardPage() {
             type="button"
             className="btn btn-sm"
             disabled={page <= 1}
-            onClick={() => setPage((p) => p - 1)}
+            onClick={() => updateQuery({ page: page - 1 })}
           >
             上一頁
           </button>
@@ -264,7 +312,7 @@ export function BoardPage() {
             type="button"
             className="btn btn-sm"
             disabled={page >= Math.ceil(total / 12)}
-            onClick={() => setPage((p) => p + 1)}
+            onClick={() => updateQuery({ page: page + 1 })}
           >
             下一頁
           </button>

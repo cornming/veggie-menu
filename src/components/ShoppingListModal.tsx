@@ -54,13 +54,38 @@ export function ShoppingListModal({
   const [hideChecked, setHideChecked] = useState(false);
   const [groupByAisle, setGroupByAisle] = useState(true);
 
-  const [checked, setChecked] = useState<Record<string, boolean>>(() =>
-    loadShoppingChecked(menuId),
-  );
-  const [prices, setPrices] = useState<Record<string, string>>(() =>
-    loadShoppingPrices(menuId),
-  );
+  const [checked, setChecked] = useState<Record<string, boolean>>(() => {
+    const raw = loadShoppingChecked(menuId);
+    const migrated: Record<string, boolean> = { ...raw };
+    for (const d of dailyGroups) {
+      const weekKey = `w${Math.ceil(d.dayIndex / 7)}`;
+      for (const item of d.items) {
+        const legacyKey = `d${d.dayIndex}:${item.name}`;
+        const unifiedKey = `${weekKey}:${item.name}`;
+        if (migrated[legacyKey] && !(unifiedKey in migrated)) {
+          migrated[unifiedKey] = true;
+        }
+      }
+    }
+    return migrated;
+  });
+  const [prices, setPrices] = useState<Record<string, string>>(() => {
+    const raw = loadShoppingPrices(menuId);
+    const migrated: Record<string, string> = { ...raw };
+    for (const d of dailyGroups) {
+      const weekKey = `w${Math.ceil(d.dayIndex / 7)}`;
+      for (const item of d.items) {
+        const legacyKey = `d${d.dayIndex}:${item.name}`;
+        const unifiedKey = `${weekKey}:${item.name}`;
+        if (migrated[legacyKey] && !migrated[unifiedKey]) {
+          migrated[unifiedKey] = migrated[legacyKey];
+        }
+      }
+    }
+    return migrated;
+  });
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState('');
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -74,6 +99,7 @@ export function ShoppingListModal({
     if (viewMode === 'week') {
       return weeklyGroups.map((g) => ({
         groupKey: `w${g.weekNumber}`,
+        storageGroupKey: `w${g.weekNumber}`,
         title: `第 ${g.weekNumber} 週（${g.dayRangeLabel}）`,
         items: g.items,
       }));
@@ -84,6 +110,7 @@ export function ShoppingListModal({
         : dailyGroups.filter((d) => d.dayIndex === selectedDay);
     return filtered.map((d) => ({
       groupKey: `d${d.dayIndex}`,
+      storageGroupKey: `w${Math.ceil(d.dayIndex / 7)}`,
       title: d.label,
       items: d.items,
     }));
@@ -100,7 +127,7 @@ export function ShoppingListModal({
 
     for (const group of visibleGroups) {
       for (const item of group.items) {
-        const key = `${group.groupKey}:${item.name}`;
+        const key = `${group.storageGroupKey}:${item.name}`;
         totalItems += 1;
         const price = parsePrice(prices[key]);
         allPricedTotal += price;
@@ -141,7 +168,7 @@ export function ShoppingListModal({
       const next = { ...prev };
       for (const group of visibleGroups) {
         for (const item of group.items) {
-          delete next[`${group.groupKey}:${item.name}`];
+          delete next[`${group.storageGroupKey}:${item.name}`];
         }
       }
       saveShoppingChecked(menuId, next);
@@ -157,8 +184,8 @@ export function ShoppingListModal({
     });
   };
 
-  const formatCopyLine = (groupKey: string, item: ShoppingItem): string => {
-    const key = `${groupKey}:${item.name}`;
+  const formatCopyLine = (storageGroupKey: string, item: ShoppingItem): string => {
+    const key = `${storageGroupKey}:${item.name}`;
     const mark = checked[key] ? '[x]' : '[ ]';
     const price = parsePrice(prices[key]);
     const pricePart = price > 0 ? ` — NT$ ${formatMoney(price)}` : '';
@@ -169,6 +196,7 @@ export function ShoppingListModal({
   };
 
   const handleCopyAll = async () => {
+    setCopyError('');
     const lines = visibleGroups.map((group) => {
       const freshItems = group.items.filter((item) => !item.isPantryStaple);
       const pantryItems = group.items.filter((item) => item.isPantryStaple);
@@ -176,15 +204,21 @@ export function ShoppingListModal({
 
       if (groupByAisle) {
         for (const aisle of groupItemsByAisle(freshItems)) {
-          const itemLines = aisle.items.map((item) => formatCopyLine(group.groupKey, item));
+          const itemLines = aisle.items.map((item) =>
+            formatCopyLine(group.storageGroupKey, item),
+          );
           sections.push(`[${aisle.meta.label}]\n${itemLines.join('\n')}`);
         }
       } else if (freshItems.length > 0) {
-        sections.push(freshItems.map((item) => formatCopyLine(group.groupKey, item)).join('\n'));
+        sections.push(
+          freshItems.map((item) => formatCopyLine(group.storageGroupKey, item)).join('\n'),
+        );
       }
 
       if (pantryItems.length > 0) {
-        const pantryLines = pantryItems.map((item) => formatCopyLine(group.groupKey, item));
+        const pantryLines = pantryItems.map((item) =>
+          formatCopyLine(group.storageGroupKey, item),
+        );
         sections.push(`【常備調味（家裡先確認）】\n${pantryLines.join('\n')}`);
       }
 
@@ -192,13 +226,37 @@ export function ShoppingListModal({
     });
     const pantryFooter = summary.pantryCount > 0 ? `（另含 ${summary.pantryCount} 項常備調味）` : '';
     const footer = `\n\n生鮮已勾選：${summary.freshChecked}/${summary.freshTotal} 項${pantryFooter}｜已勾選小計：NT$ ${formatMoney(summary.checkedTotal)}｜已填總計：NT$ ${formatMoney(summary.allPricedTotal)}`;
-    await navigator.clipboard.writeText(`${lines.join('\n\n')}${footer}`);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    const text = `${lines.join('\n\n')}${footer}`;
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (!ok) throw new Error('execCommand copy failed');
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      } catch {
+        setCopyError('目前瀏覽器不支援自動複製，請改用系統分享或手動選取文字。');
+      }
+    }
   };
 
-  const renderShoppingRow = (groupKey: string, item: ShoppingItem) => {
-    const key = `${groupKey}:${item.name}`;
+  const renderShoppingRow = (storageGroupKey: string, item: ShoppingItem) => {
+    const key = `${storageGroupKey}:${item.name}`;
     const isDone = Boolean(checked[key]);
     const showRecipeTotal = shouldShowRecipeTotal(item);
     return (
@@ -342,6 +400,7 @@ export function ShoppingListModal({
         </div>
 
         {/* 即時結帳計算摘要 */}
+        {copyError && <div className="alert alert-danger">{copyError}</div>}
         <div className="shopping-summary-grid">
           <div className="card-soft">
             <div className="help-text">採買進度</div>
@@ -376,13 +435,15 @@ export function ShoppingListModal({
               let groupCheckedTotal = 0;
               let groupAllTotal = 0;
               for (const item of group.items) {
-                const key = `${group.groupKey}:${item.name}`;
+                const key = `${group.storageGroupKey}:${item.name}`;
                 const price = parsePrice(prices[key]);
                 groupAllTotal += price;
                 if (checked[key]) groupCheckedTotal += price;
               }
               const displayedItems = hideChecked
-                ? group.items.filter((item) => !checked[`${group.groupKey}:${item.name}`])
+                ? group.items.filter(
+                    (item) => !checked[`${group.storageGroupKey}:${item.name}`],
+                  )
                 : group.items;
               const freshItems = displayedItems.filter((item) => !item.isPantryStaple);
               const pantryItems = displayedItems.filter((item) => item.isPantryStaple);
@@ -412,12 +473,14 @@ export function ShoppingListModal({
                             <div key={aisle.meta.id} className="stack-sm">
                               <div className="shopping-aisle-title">{aisle.meta.label}</div>
                               {aisle.items.map((item) =>
-                                renderShoppingRow(group.groupKey, item),
+                                renderShoppingRow(group.storageGroupKey, item),
                               )}
                             </div>
                           ))
                         ) : (
-                          freshItems.map((item) => renderShoppingRow(group.groupKey, item))
+                          freshItems.map((item) =>
+                            renderShoppingRow(group.storageGroupKey, item),
+                          )
                         ))}
 
                       {pantryItems.length > 0 && (
@@ -427,7 +490,7 @@ export function ShoppingListModal({
                           </summary>
                           <div className="stack-sm" style={{ marginTop: '0.5rem' }}>
                             {pantryItems.map((item) =>
-                              renderShoppingRow(group.groupKey, item),
+                              renderShoppingRow(group.storageGroupKey, item),
                             )}
                           </div>
                         </details>

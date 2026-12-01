@@ -1,6 +1,7 @@
 import type { Context } from '@netlify/functions';
 import { z } from 'zod';
 import { getSupabaseAdmin } from './_lib/supabase.js';
+import { isValidUuid } from './_lib/security.js';
 import { extractPostIdFromSubroute, handleFunctionError, jsonResponse } from './_lib/http.js';
 
 const LikeBodySchema = z.object({
@@ -15,6 +16,7 @@ export default async function handler(req: Request, _context: Context): Promise<
 
     const postId = extractPostIdFromSubroute(req.url);
     if (!postId) return jsonResponse(400, { error: '缺少貼文 ID' });
+    if (!isValidUuid(postId)) return jsonResponse(400, { error: 'ID 格式不正確' });
 
     const parsed = LikeBodySchema.safeParse(await req.json().catch(() => null));
     if (!parsed.success) {

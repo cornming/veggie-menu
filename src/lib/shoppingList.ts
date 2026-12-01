@@ -137,8 +137,26 @@ export function parseIngredientWithQuantity(raw: string): ParsedIngredient {
   };
 }
 
+const INGREDIENT_SYNONYMS: Record<string, string> = {
+  紅蘿蔔: '胡蘿蔔',
+  蕃茄: '番茄',
+  豆乾: '豆干',
+  豆腐干: '豆干',
+  青花菜: '花椰菜',
+  綠花椰: '花椰菜',
+  綠花椰菜: '花椰菜',
+  包心菜: '高麗菜',
+  番薯: '地瓜',
+  牛乳: '鮮奶',
+};
+
+export function canonicalizeIngredientName(rawName: string): string {
+  const compact = rawName.replace(/\s+/g, '');
+  return INGREDIENT_SYNONYMS[compact] ?? compact;
+}
+
 export function normalizeIngredientName(raw: string): string {
-  return parseIngredientWithQuantity(raw).name.replace(/\s+/g, '');
+  return canonicalizeIngredientName(parseIngredientWithQuantity(raw).name);
 }
 
 function normalizeUnitTotals(unitTotals: Map<string, number>): Map<string, number> {
@@ -259,6 +277,242 @@ function formatHalfStepCount(val: number, unit: string): string {
   return `${whole} ${unit}半`;
 }
 
+function computeSingleUnitRecommendation(
+  name: string,
+  unit: string,
+  total: number,
+  quantitySummary: string,
+): { purchaseSuggestion: string; purchaseHint?: string } {
+  // 1. 液態乳品／植物奶（常見 400–500ml 小瓶、930ml–1L、1.85L 家庭號）
+  if (LIQUID_CARTON_RE.test(name) && unit === 'ml') {
+    if (total <= 450) {
+      return { purchaseSuggestion: '建議買 1 瓶小瓶（約 400–500ml）' };
+    }
+    if (total <= 1000) {
+      return { purchaseSuggestion: '建議買 1 瓶（約 930ml–1L）' };
+    }
+    if (total <= 1250) {
+      return {
+        purchaseSuggestion: '建議買 1 瓶家庭號（或 1L 裝 2 瓶）',
+        purchaseHint: `只比 1L 裝多約 ${Math.round(total - 1000)} ml，也可買 1 瓶並略微調整食譜`,
+      };
+    }
+    if (total <= 1850) {
+      return { purchaseSuggestion: '建議買 1 瓶家庭號（約 1.85L）或 1L 裝 2 瓶' };
+    }
+    const family = Math.ceil(total / 1850);
+    const liters = Math.ceil(total / 1000);
+    const rem = total % 1000;
+    return {
+      purchaseSuggestion: `建議買 ${family} 瓶家庭號（或 1L 裝 ${liters} 瓶）`,
+      purchaseHint:
+        rem > 0 && rem <= 200
+          ? `略超出整公升約 ${Math.round(rem)} ml，可視冰箱空間少拿 1 瓶`
+          : undefined,
+    };
+  }
+
+  // 2. 雞蛋／鴨蛋（常見 6 顆／10 顆盒裝）
+  if (
+    EGG_NAME_RE.test(name) &&
+    !/(蛋餅|豆腐|茄子|蛋糕|蛋白粉)/.test(name) &&
+    (unit === '顆' || unit === '粒')
+  ) {
+    if (total <= 6) {
+      return { purchaseSuggestion: '建議買 1 盒（6–10 顆裝）' };
+    }
+    if (total <= 10) {
+      return { purchaseSuggestion: '建議買 1 盒（10 顆裝）' };
+    }
+    if (total <= 12) {
+      return {
+        purchaseSuggestion: '建議買 2 盒（或 1 盒 10 顆裝＋散買）',
+        purchaseHint: `只比 1 盒（10 顆裝）多 ${formatNumber(total - 10)} 顆，可補散蛋或略調菜色`,
+      };
+    }
+    const boxes = Math.ceil(total / 10);
+    const rem = total % 10;
+    return {
+      purchaseSuggestion: `建議買 ${boxes} 盒（10 顆裝）`,
+      purchaseHint:
+        rem > 0 && rem <= 2
+          ? `只多出約 ${formatNumber(rem)} 顆，也可少買 1 盒再略調菜色`
+          : undefined,
+    };
+  }
+
+  // 3. 豆腐類（盒裝約 300g）
+  if (/豆腐/.test(name) && !/豆腐乳/.test(name)) {
+    if (unit === '塊' || unit === '盒') {
+      const boxes = Math.ceil(total);
+      const frac = total - Math.floor(total);
+      return {
+        purchaseSuggestion: `建議買 ${boxes} 盒`,
+        purchaseHint:
+          total > 1 && frac > 0 && frac <= 0.25
+            ? `只比 ${Math.floor(total)} 盒多一點，也可買 ${Math.floor(total)} 盒略調份量`
+            : undefined,
+      };
+    }
+    if (unit === 'g') {
+      const boxes = Math.ceil(total / 300);
+      const rem = total % 300;
+      return {
+        purchaseSuggestion: `建議買 ${boxes} 盒（約 300g/盒）`,
+        purchaseHint:
+          total > 300 && rem > 0 && rem <= 60
+            ? `只比 ${boxes - 1} 盒多約 ${Math.round(rem)} g，也可買 ${boxes - 1} 盒`
+            : undefined,
+      };
+    }
+  }
+
+  // 4. 豆干（包裝約 250g/包）
+  if (/(豆干|豆乾)/.test(name) && unit === 'g') {
+    const packs = Math.ceil(total / 250);
+    return { purchaseSuggestion: `建議買 ${packs} 包（約 250g/包）` };
+  }
+
+  // 5. 可買半顆的大型蔬果（高麗菜、大白菜、南瓜、冬瓜）
+  if (HALF_SELLABLE_PRODUCE_RE.test(name)) {
+    if (unit === 'g') {
+      const unitG = /南瓜/.test(name) ? 900 : 1000;
+      const halfG = unitG / 2;
+      if (total <= halfG * 1.1) {
+        return { purchaseSuggestion: '建議買 半顆' };
+      }
+      if (total <= unitG * 1.1) {
+        return {
+          purchaseSuggestion: '建議買 1 顆',
+          purchaseHint:
+            total <= halfG * 1.3 ? '略超過半顆，挑較大的半顆通常夠用' : undefined,
+        };
+      }
+      const rem = total % unitG;
+      return {
+        purchaseSuggestion: `建議買 ${formatHalfStepCount(total / unitG, '顆')}`,
+        purchaseHint:
+          rem > 0 && rem <= 150
+            ? `略超過整顆約 ${Math.round(rem)} g，可視大小微調少買一點`
+            : undefined,
+      };
+    }
+    if (unit === '顆') {
+      if (total <= 0.5) {
+        return { purchaseSuggestion: '建議買 半顆' };
+      }
+      return { purchaseSuggestion: `建議買 ${formatHalfStepCount(total, '顆')}` };
+    }
+  }
+
+  // 6. 葉菜類（約 250g/把或袋）
+  if (LEAFY_GREENS_RE.test(name) && unit === 'g') {
+    const bags = Math.ceil(total / 250);
+    const rem = total % 250;
+    return {
+      purchaseSuggestion: `建議買 ${bags} 把／袋（約 250g/袋）`,
+      purchaseHint:
+        total > 250 && rem > 0 && rem <= 50
+          ? `只多出約 ${Math.round(rem)} g，挑大把一點的 ${bags - 1} 把通常就夠了`
+          : undefined,
+    };
+  }
+
+  // 7. 包裝菇類／木耳（杏鮑菇約 300g、其餘約 200g）
+  if (PACKAGED_MUSHROOM_RE.test(name) && unit === 'g') {
+    const packG = /杏鮑菇/.test(name) ? 300 : 200;
+    const packs = Math.ceil(total / packG);
+    const rem = total % packG;
+    return {
+      purchaseSuggestion: `建議買 ${packs} 包／盒（約 ${packG}g/包）`,
+      purchaseHint:
+        total > packG && rem > 0 && rem <= 40
+          ? `只比 ${packs - 1} 包多約 ${Math.round(rem)} g，也可買 ${packs - 1} 包`
+          : undefined,
+    };
+  }
+
+  // 8. 豆芽菜（約 300g/包）
+  if (/豆芽/.test(name) && unit === 'g') {
+    const packs = Math.ceil(total / 300);
+    return { purchaseSuggestion: `建議買 ${packs} 包（約 300g/包）` };
+  }
+
+  // 9. 優格（約 200–250g 小盒 / 450–500g 中桶）
+  if (/優格/.test(name) && (unit === 'g' || unit === 'ml')) {
+    if (total <= 250) {
+      return { purchaseSuggestion: '建議買 1 小盒（約 200–250g）' };
+    }
+    if (total <= 500) {
+      return { purchaseSuggestion: '建議買 1 桶中盒（約 450–500g）' };
+    }
+    const tubs = Math.ceil(total / 500);
+    return { purchaseSuggestion: `建議買 ${tubs} 桶（約 500g/桶）` };
+  }
+
+  // 10. 常見可換算個數的蔬果（公克轉顆／朵／條）
+  if (unit === 'g') {
+    if (/(花椰菜|青花菜|白花椰)/.test(name)) {
+      return { purchaseSuggestion: `建議買 ${Math.ceil(total / 300)} 朵` };
+    }
+    if (/(番茄|蕃茄)/.test(name)) {
+      return { purchaseSuggestion: `建議買 ${Math.ceil(total / 150)} 顆` };
+    }
+    if (/(紅蘿蔔|胡蘿蔔)/.test(name)) {
+      return { purchaseSuggestion: `建議買 ${Math.ceil(total / 180)} 條` };
+    }
+    if (/(馬鈴薯|洋蔥)/.test(name)) {
+      return { purchaseSuggestion: `建議買 ${Math.ceil(total / 180)} 顆` };
+    }
+  }
+
+  // 11. 其餘不可拆賣的個體單位（無條件進位）
+  if (INDIVISIBLE_UNITS.has(unit)) {
+    const qty = Math.ceil(total);
+    const frac = total - Math.floor(total);
+    return {
+      purchaseSuggestion: `建議買 ${qty} ${unit}`,
+      purchaseHint:
+        total > 1 && frac > 0 && frac <= 0.25
+          ? `只比 ${Math.floor(total)} ${unit} 多一點，也可買 ${Math.floor(total)} ${unit} 略調份量`
+          : undefined,
+    };
+  }
+
+  return {
+    purchaseSuggestion: `依賣場規格選購（${quantitySummary}）`,
+  };
+}
+
+function tryMergeMixedUnitsToGrams(
+  name: string,
+  normalizedTotals: Map<string, number>,
+): number | null {
+  let totalGrams = 0;
+  for (const [unit, amount] of normalizedTotals.entries()) {
+    if (unit === 'g') {
+      totalGrams += amount;
+    } else if (/豆腐/.test(name) && !/豆腐乳/.test(name) && (unit === '塊' || unit === '盒')) {
+      totalGrams += amount * 300;
+    } else if (HALF_SELLABLE_PRODUCE_RE.test(name) && unit === '顆') {
+      totalGrams += amount * (/南瓜/.test(name) ? 900 : 1000);
+    } else if (/(花椰菜|青花菜|白花椰)/.test(name) && unit === '朵') {
+      totalGrams += amount * 300;
+    } else if (/(番茄|蕃茄)/.test(name) && unit === '顆') {
+      totalGrams += amount * 150;
+    } else if (/(紅蘿蔔|胡蘿蔔)/.test(name) && unit === '條') {
+      totalGrams += amount * 180;
+    } else if (/(馬鈴薯|洋蔥)/.test(name) && unit === '顆') {
+      totalGrams += amount * 180;
+    } else if (LEAFY_GREENS_RE.test(name) && (unit === '把' || unit === '束' || unit === '袋')) {
+      totalGrams += amount * 250;
+    } else {
+      return null;
+    }
+  }
+  return totalGrams > 0 ? totalGrams : null;
+}
+
 function computePurchaseRecommendation(
   name: string,
   normalizedTotals: Map<string, number>,
@@ -281,198 +535,12 @@ function computePurchaseRecommendation(
 
   if (normalizedTotals.size === 1) {
     const [[unit, total]] = Array.from(normalizedTotals.entries());
+    return computeSingleUnitRecommendation(name, unit, total, quantitySummary);
+  }
 
-    // 1. 液態乳品／植物奶（常見 400–500ml 小瓶、930ml–1L、1.85L 家庭號）
-    if (LIQUID_CARTON_RE.test(name) && unit === 'ml') {
-      if (total <= 450) {
-        return { purchaseSuggestion: '建議買 1 瓶小瓶（約 400–500ml）' };
-      }
-      if (total <= 1000) {
-        return { purchaseSuggestion: '建議買 1 瓶（約 930ml–1L）' };
-      }
-      if (total <= 1250) {
-        return {
-          purchaseSuggestion: '建議買 1 瓶家庭號（或 1L 裝 2 瓶）',
-          purchaseHint: `只比 1L 裝多約 ${Math.round(total - 1000)} ml，也可買 1 瓶並略微調整食譜`,
-        };
-      }
-      if (total <= 1850) {
-        return { purchaseSuggestion: '建議買 1 瓶家庭號（約 1.85L）或 1L 裝 2 瓶' };
-      }
-      const family = Math.ceil(total / 1850);
-      const liters = Math.ceil(total / 1000);
-      const rem = total % 1000;
-      return {
-        purchaseSuggestion: `建議買 ${family} 瓶家庭號（或 1L 裝 ${liters} 瓶）`,
-        purchaseHint:
-          rem > 0 && rem <= 200
-            ? `略超出整公升約 ${Math.round(rem)} ml，可視冰箱空間少拿 1 瓶`
-            : undefined,
-      };
-    }
-
-    // 2. 雞蛋／鴨蛋（常見 6 顆／10 顆盒裝）
-    if (EGG_NAME_RE.test(name) && !/(蛋餅|豆腐|茄子|蛋糕|蛋白粉)/.test(name) && (unit === '顆' || unit === '粒')) {
-      if (total <= 6) {
-        return { purchaseSuggestion: '建議買 1 盒（6–10 顆裝）' };
-      }
-      if (total <= 10) {
-        return { purchaseSuggestion: '建議買 1 盒（10 顆裝）' };
-      }
-      if (total <= 12) {
-        return {
-          purchaseSuggestion: '建議買 2 盒（或 1 盒 10 顆裝＋散買）',
-          purchaseHint: `只比 1 盒（10 顆裝）多 ${formatNumber(total - 10)} 顆，可補散蛋或略調菜色`,
-        };
-      }
-      const boxes = Math.ceil(total / 10);
-      const rem = total % 10;
-      return {
-        purchaseSuggestion: `建議買 ${boxes} 盒（10 顆裝）`,
-        purchaseHint:
-          rem > 0 && rem <= 2
-            ? `只多出約 ${formatNumber(rem)} 顆，也可少買 1 盒再略調菜色`
-            : undefined,
-      };
-    }
-
-    // 3. 豆腐類（盒裝約 300g）
-    if (/豆腐/.test(name) && !/豆腐乳/.test(name)) {
-      if (unit === '塊' || unit === '盒') {
-        const boxes = Math.ceil(total);
-        const frac = total - Math.floor(total);
-        return {
-          purchaseSuggestion: `建議買 ${boxes} 盒`,
-          purchaseHint:
-            total > 1 && frac > 0 && frac <= 0.25
-              ? `只比 ${Math.floor(total)} 盒多一點，也可買 ${Math.floor(total)} 盒略調份量`
-              : undefined,
-        };
-      }
-      if (unit === 'g') {
-        const boxes = Math.ceil(total / 300);
-        const rem = total % 300;
-        return {
-          purchaseSuggestion: `建議買 ${boxes} 盒（約 300g/盒）`,
-          purchaseHint:
-            total > 300 && rem > 0 && rem <= 60
-              ? `只比 ${boxes - 1} 盒多約 ${Math.round(rem)} g，也可買 ${boxes - 1} 盒`
-              : undefined,
-        };
-      }
-    }
-
-    // 4. 豆干（包裝約 250g/包）
-    if (/(豆干|豆乾)/.test(name) && unit === 'g') {
-      const packs = Math.ceil(total / 250);
-      return { purchaseSuggestion: `建議買 ${packs} 包（約 250g/包）` };
-    }
-
-    // 5. 可買半顆的大型蔬果（高麗菜、大白菜、南瓜、冬瓜）
-    if (HALF_SELLABLE_PRODUCE_RE.test(name)) {
-      if (unit === 'g') {
-        const unitG = /南瓜/.test(name) ? 900 : 1000;
-        const halfG = unitG / 2;
-        if (total <= halfG * 1.1) {
-          return { purchaseSuggestion: '建議買 半顆' };
-        }
-        if (total <= unitG * 1.1) {
-          return {
-            purchaseSuggestion: '建議買 1 顆',
-            purchaseHint:
-              total <= halfG * 1.3 ? '略超過半顆，挑較大的半顆通常夠用' : undefined,
-          };
-        }
-        const rem = total % unitG;
-        return {
-          purchaseSuggestion: `建議買 ${formatHalfStepCount(total / unitG, '顆')}`,
-          purchaseHint:
-            rem > 0 && rem <= 150
-              ? `略超過整顆約 ${Math.round(rem)} g，可視大小微調少買一點`
-              : undefined,
-        };
-      }
-      if (unit === '顆') {
-        if (total <= 0.5) {
-          return { purchaseSuggestion: '建議買 半顆' };
-        }
-        return { purchaseSuggestion: `建議買 ${formatHalfStepCount(total, '顆')}` };
-      }
-    }
-
-    // 6. 葉菜類（約 250g/把或袋）
-    if (LEAFY_GREENS_RE.test(name) && unit === 'g') {
-      const bags = Math.ceil(total / 250);
-      const rem = total % 250;
-      return {
-        purchaseSuggestion: `建議買 ${bags} 把／袋（約 250g/袋）`,
-        purchaseHint:
-          total > 250 && rem > 0 && rem <= 50
-            ? `只多出約 ${Math.round(rem)} g，挑大把一點的 ${bags - 1} 把通常就夠了`
-            : undefined,
-      };
-    }
-
-    // 7. 包裝菇類／木耳（杏鮑菇約 300g、其餘約 200g）
-    if (PACKAGED_MUSHROOM_RE.test(name) && unit === 'g') {
-      const packG = /杏鮑菇/.test(name) ? 300 : 200;
-      const packs = Math.ceil(total / packG);
-      const rem = total % packG;
-      return {
-        purchaseSuggestion: `建議買 ${packs} 包／盒（約 ${packG}g/包）`,
-        purchaseHint:
-          total > packG && rem > 0 && rem <= 40
-            ? `只比 ${packs - 1} 包多約 ${Math.round(rem)} g，也可買 ${packs - 1} 包`
-            : undefined,
-      };
-    }
-
-    // 8. 豆芽菜（約 300g/包）
-    if (/豆芽/.test(name) && unit === 'g') {
-      const packs = Math.ceil(total / 300);
-      return { purchaseSuggestion: `建議買 ${packs} 包（約 300g/包）` };
-    }
-
-    // 9. 優格（約 200–250g 小盒 / 450–500g 中桶）
-    if (/優格/.test(name) && (unit === 'g' || unit === 'ml')) {
-      if (total <= 250) {
-        return { purchaseSuggestion: '建議買 1 小盒（約 200–250g）' };
-      }
-      if (total <= 500) {
-        return { purchaseSuggestion: '建議買 1 桶中盒（約 450–500g）' };
-      }
-      const tubs = Math.ceil(total / 500);
-      return { purchaseSuggestion: `建議買 ${tubs} 桶（約 500g/桶）` };
-    }
-
-    // 10. 常見可換算個數的蔬果（公克轉顆／朵／條）
-    if (unit === 'g') {
-      if (/(花椰菜|青花菜|白花椰)/.test(name)) {
-        return { purchaseSuggestion: `建議買 ${Math.ceil(total / 300)} 朵` };
-      }
-      if (/(番茄|蕃茄)/.test(name)) {
-        return { purchaseSuggestion: `建議買 ${Math.ceil(total / 150)} 顆` };
-      }
-      if (/(紅蘿蔔|胡蘿蔔)/.test(name)) {
-        return { purchaseSuggestion: `建議買 ${Math.ceil(total / 180)} 條` };
-      }
-      if (/(馬鈴薯|洋蔥)/.test(name)) {
-        return { purchaseSuggestion: `建議買 ${Math.ceil(total / 180)} 顆` };
-      }
-    }
-
-    // 11. 其餘不可拆賣的個體單位（無條件進位）
-    if (INDIVISIBLE_UNITS.has(unit)) {
-      const qty = Math.ceil(total);
-      const frac = total - Math.floor(total);
-      return {
-        purchaseSuggestion: `建議買 ${qty} ${unit}`,
-        purchaseHint:
-          total > 1 && frac > 0 && frac <= 0.25
-            ? `只比 ${Math.floor(total)} ${unit} 多一點，也可買 ${Math.floor(total)} ${unit} 略調份量`
-            : undefined,
-      };
-    }
+  const mergedGrams = tryMergeMixedUnitsToGrams(name, normalizedTotals);
+  if (mergedGrams !== null) {
+    return computeSingleUnitRecommendation(name, 'g', mergedGrams, quantitySummary);
   }
 
   return {
@@ -515,7 +583,7 @@ export function aggregateDishesToItems(days: MenuDay[]): ShoppingItem[] {
       for (const dish of meal.dishes) {
         for (const rawIng of dish.ingredients) {
           const parsed = parseIngredientWithQuantity(rawIng);
-          const displayName = parsed.name.replace(/\s+/g, '');
+          const displayName = canonicalizeIngredientName(parsed.name);
           if (!displayName) continue;
           const key = displayName.toLowerCase();
           let entry = itemMap.get(key);

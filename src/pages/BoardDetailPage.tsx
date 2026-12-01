@@ -28,6 +28,7 @@ import { DIET_RULES } from '../lib/dietRules';
 import {
   createLocalMenuRecord,
   getCommentDeleteToken,
+  getLocalTodayIso,
   getPostManagePassword,
   loadAiConfig,
   loadMenus,
@@ -50,13 +51,16 @@ export function BoardDetailPage() {
   const [statusMsg, setStatusMsg] = useState('');
 
   // 套用至本機日期
-  const [applyDate, setApplyDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [applyDate, setApplyDate] = useState(() => getLocalTodayIso());
 
   // 管理貼文
   const [manageMode, setManageMode] = useState<'none' | 'edit' | 'delete'>('none');
   const [managePassword, setManagePassword] = useState(() => getPostManagePassword(id));
   const [editTitle, setEditTitle] = useState('');
   const [editDesc, setEditDesc] = useState('');
+  const [editTags, setEditTags] = useState<string[]>([]);
+  const [editCustomTag, setEditCustomTag] = useState('');
+  const [editPromptPublic, setEditPromptPublic] = useState(false);
 
   // 留言與預覽採買清單
   const [commentNick, setCommentNick] = useState(() => loadSavedNickname());
@@ -78,6 +82,8 @@ export function BoardDetailPage() {
         setPost(detailRes.post);
         setEditTitle(detailRes.post.title);
         setEditDesc(detailRes.post.description);
+        setEditTags(detailRes.post.tags ?? []);
+        setEditPromptPublic(detailRes.post.prompt_public);
         setComments(commentsRes.comments);
       } catch (err) {
         if (!active) return;
@@ -155,12 +161,34 @@ export function BoardDetailPage() {
         managePassword,
         title: editTitle,
         description: editDesc,
+        tags: editTags,
+        promptPublic: editPromptPublic,
       });
-      setPost({ ...post, title: editTitle, description: editDesc });
+      setPost({
+        ...post,
+        title: editTitle,
+        description: editDesc,
+        tags: editTags,
+        prompt_public: editPromptPublic,
+      });
       setManageMode('none');
       setStatusMsg('貼文已更新！');
     } catch (err) {
       setError(err instanceof Error ? err.message : '更新失敗');
+    }
+  };
+
+  const handleToggleEditTag = (t: string) => {
+    setEditTags((prev) =>
+      prev.includes(t) ? prev.filter((item) => item !== t) : prev.length < 8 ? [...prev, t] : prev,
+    );
+  };
+
+  const handleAddEditCustomTag = () => {
+    const t = editCustomTag.trim();
+    if (t && !editTags.includes(t) && editTags.length < 8) {
+      setEditTags((prev) => [...prev, t]);
+      setEditCustomTag('');
     }
   };
 
@@ -331,6 +359,54 @@ export function BoardDetailPage() {
             onChange={(e) => setEditDesc(e.target.value)}
             placeholder="心得說明"
           />
+          <div>
+            <span className="label">標籤（最多 8 個）</span>
+            <div className="pill-group" style={{ marginBottom: '0.45rem' }}>
+              {['快速', '便當', '省錢', '高蛋白', '學生', '電鍋料理'].map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  className={`pill ${editTags.includes(t) ? 'selected' : ''}`}
+                  onClick={() => handleToggleEditTag(t)}
+                >
+                  #{t}
+                </button>
+              ))}
+              {editTags
+                .filter((t) => !['快速', '便當', '省錢', '高蛋白', '學生', '電鍋料理'].includes(t))
+                .map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    className="pill selected"
+                    onClick={() => handleToggleEditTag(t)}
+                    title="點擊移除"
+                  >
+                    #{t} ×
+                  </button>
+                ))}
+            </div>
+            <div className="row-wrap">
+              <input
+                className="input"
+                style={{ flex: 1 }}
+                placeholder="自訂標籤"
+                value={editCustomTag}
+                onChange={(e) => setEditCustomTag(e.target.value)}
+              />
+              <button type="button" className="btn btn-sm" onClick={handleAddEditCustomTag}>
+                新增標籤
+              </button>
+            </div>
+          </div>
+          <label className="row-wrap" style={{ cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={editPromptPublic}
+              onChange={(e) => setEditPromptPublic(e.target.checked)}
+            />
+            <span>公開我當初給 AI 的提示詞</span>
+          </label>
           <input
             type="password"
             className="input"

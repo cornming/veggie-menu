@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkDishViolations } from '../dietRules';
+import { checkDishViolations, checkTipViolations } from '../dietRules';
 
 describe('checkDishViolations', () => {
   it('flags egg, dairy, five-pungent, and alcohol for vegan', () => {
@@ -110,5 +110,37 @@ describe('checkDishViolations', () => {
       ['花生'],
     );
     expect(avoidHit.map((v) => v.category)).toContain('忌口／過敏');
+  });
+
+  it('blocks honey for vegan, checks recipe steps, and flags non-compliant day tips', () => {
+    const honeyHit = checkDishViolations(
+      {
+        name: '柚子紅茶',
+        desc: '加入少許蜂蜜提甜',
+        ingredients: ['紅茶', '柚子醬'],
+      },
+      'vegan',
+    );
+    expect(honeyHit.map((v) => v.category)).toContain('蜂蜜製品');
+
+    const stepHit = checkDishViolations(
+      {
+        name: '紅燒豆腐',
+        desc: '下飯家常菜',
+        ingredients: ['板豆腐', '醬油'],
+        recipe: {
+          servings: 2,
+          timeMinutes: 15,
+          steps: ['爆香蒜末後下豆腐', '淋入一大匙米酒熗鍋'],
+        },
+      },
+      'vegan',
+    );
+    const stepCategories = stepHit.map((v) => v.category);
+    expect(stepCategories).toContain('五辛');
+    expect(stepCategories).toContain('酒類調味');
+
+    const tipHit = checkTipViolations('今天蛋白質偏少，可以加一顆水煮蛋補充。', 'vegan');
+    expect(tipHit.map((v) => v.category)).toContain('蛋類');
   });
 });

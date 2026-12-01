@@ -1,8 +1,8 @@
 import type { Context } from '@netlify/functions';
 import { z } from 'zod';
 import { getSupabaseAdmin } from './_lib/supabase.js';
-import { REPORT_HIDE_THRESHOLD } from './_lib/security.js';
-import { handleFunctionError, jsonResponse } from './_lib/http.js';
+import { enforceRateLimit, hashIp, REPORT_HIDE_THRESHOLD } from './_lib/security.js';
+import { getClientIp, handleFunctionError, jsonResponse } from './_lib/http.js';
 
 const ReportSchema = z.object({
   targetType: z.enum(['post', 'comment']),
@@ -11,7 +11,7 @@ const ReportSchema = z.object({
   reason: z.string().trim().max(200).default(''),
 });
 
-export default async function handler(req: Request, _context: Context): Promise<Response> {
+export default async function handler(req: Request, context: Context): Promise<Response> {
   try {
     if (req.method !== 'POST') {
       return jsonResponse(405, { error: '不支援的請求方法' });
@@ -23,6 +23,7 @@ export default async function handler(req: Request, _context: Context): Promise<
     }
 
     const supabase = getSupabaseAdmin();
+    await enforceRateLimit(supabase, hashIp(getClientIp(req, context)), 'submit_report', 20);
     const { targetType, targetId, deviceId, reason } = parsed.data;
     const tableName = targetType === 'post' ? 'posts' : 'comments';
 

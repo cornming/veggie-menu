@@ -34,7 +34,15 @@ export interface FridgeDraft {
   servings: number;
   timeLimit: number;
   strictMode: FridgeStrictMode;
+  avoidText?: string;
   prompt: string;
+}
+
+export function getLocalTodayIso(now = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 export interface MenuFormDraft {
@@ -72,7 +80,12 @@ export function loadAiConfig(): AiConfig {
   try {
     const raw = localStorage.getItem(KEYS.aiConfig);
     if (!raw) return DEFAULT_AI_CONFIG;
-    return { ...DEFAULT_AI_CONFIG, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw) as Partial<AiConfig>;
+    return {
+      ...DEFAULT_AI_CONFIG,
+      ...parsed,
+      imageModel: typeof parsed.imageModel === 'string' ? parsed.imageModel : '',
+    };
   } catch {
     return DEFAULT_AI_CONFIG;
   }
@@ -171,7 +184,7 @@ export function parseImportedMenuJson(jsonText: string): {
   data: MenuData;
 } {
   const raw = JSON.parse(jsonText) as Record<string, unknown>;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalTodayIso();
 
   if (raw && typeof raw === 'object' && 'menu' in raw) {
     const validated = MenuDataSchema.parse(raw.menu);
@@ -274,6 +287,27 @@ export function saveShoppingPrices(menuId: string, prices: Record<string, string
     const all = JSON.parse(localStorage.getItem(KEYS.shoppingPrices) || '{}');
     all[menuId] = prices;
     localStorage.setItem(KEYS.shoppingPrices, JSON.stringify(all));
+  } catch {
+    // ignore
+  }
+}
+
+export function removeShoppingDataForMenu(menuId: string): void {
+  try {
+    const checkedAll = JSON.parse(localStorage.getItem(KEYS.shoppingChecked) || '{}');
+    if (checkedAll && typeof checkedAll === 'object' && menuId in checkedAll) {
+      delete checkedAll[menuId];
+      localStorage.setItem(KEYS.shoppingChecked, JSON.stringify(checkedAll));
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    const pricesAll = JSON.parse(localStorage.getItem(KEYS.shoppingPrices) || '{}');
+    if (pricesAll && typeof pricesAll === 'object' && menuId in pricesAll) {
+      delete pricesAll[menuId];
+      localStorage.setItem(KEYS.shoppingPrices, JSON.stringify(pricesAll));
+    }
   } catch {
     // ignore
   }

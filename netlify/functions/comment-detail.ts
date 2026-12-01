@@ -1,7 +1,7 @@
 import type { Context } from '@netlify/functions';
 import { z } from 'zod';
 import { getSupabaseAdmin } from './_lib/supabase.js';
-import { verifySecret } from './_lib/security.js';
+import { isValidUuid, verifySecret } from './_lib/security.js';
 import { extractLastPathSegment, handleFunctionError, jsonResponse } from './_lib/http.js';
 
 const DeleteCommentSchema = z.object({
@@ -16,6 +16,7 @@ export default async function handler(req: Request, _context: Context): Promise<
 
     const commentId = extractLastPathSegment(req.url);
     if (!commentId) return jsonResponse(400, { error: '缺少留言 ID' });
+    if (!isValidUuid(commentId)) return jsonResponse(400, { error: 'ID 格式不正確' });
 
     const parsed = DeleteCommentSchema.safeParse(await req.json().catch(() => null));
     if (!parsed.success) {

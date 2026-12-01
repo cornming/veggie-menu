@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   ExternalLink,
+  Image as ImageIcon,
   KeyRound,
   PlugZap,
   RefreshCw,
@@ -9,8 +11,10 @@ import {
 } from 'lucide-react';
 import {
   AI_PRESETS,
+  fetchAvailableImageModels,
   fetchAvailableModels,
   groupModelOptions,
+  isLikelyImageCapableModel,
   testAiConnection,
 } from '../lib/aiClient';
 import { loadAiConfig, saveAiConfig } from '../lib/storage';
@@ -24,9 +28,18 @@ export function SettingsPage() {
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [fetchedImageModels, setFetchedImageModels] = useState<string[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelsNotice, setModelsNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [customModelMode, setCustomModelMode] = useState(false);
+  const [customImageModelMode, setCustomImageModelMode] = useState(false);
+  const imageSectionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (window.location.hash === '#image-model') {
+      imageSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, []);
 
   const activePreset = AI_PRESETS.find((p) => p.id === config.presetId);
 
@@ -58,6 +71,29 @@ export function SettingsPage() {
     [modelOptions, activePreset],
   );
 
+  const imageModelOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    if (activePreset) {
+      for (const m of activePreset.imageModels) {
+        map.set(m.id, m.label);
+      }
+    }
+    for (const id of fetchedImageModels) {
+      if (!map.has(id)) {
+        map.set(id, id);
+      }
+    }
+    const currentImg = (config.imageModel ?? '').trim();
+    if (currentImg && !map.has(currentImg)) {
+      map.set(currentImg, `${currentImg}（目前設定）`);
+    }
+    return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
+  }, [fetchedImageModels, activePreset, config.imageModel]);
+
+  const currentImageModel = (config.imageModel ?? '').trim();
+  const imageModelSuspicious =
+    Boolean(currentImageModel) && !isLikelyImageCapableModel(currentImageModel);
+
   const handleSelectPreset = (presetId: string) => {
     const preset = AI_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
@@ -66,12 +102,15 @@ export function SettingsPage() {
       presetId: preset.id,
       baseUrl: preset.baseUrl,
       model: preset.suggestedModel,
+      imageModel: preset.suggestedImageModel,
     };
     setConfig(next);
     saveAiConfig(next);
     setFetchedModels([]);
+    setFetchedImageModels([]);
     setModelsNotice(null);
     setCustomModelMode(false);
+    setCustomImageModelMode(false);
     setTestResult(null);
   };
 
@@ -79,20 +118,39 @@ export function SettingsPage() {
     setLoadingModels(true);
     setModelsNotice(null);
     try {
-      const list = await fetchAvailableModels(config);
+      const [list, imageList] = await Promise.all([
+        fetchAvailableModels(config),
+        fetchAvailableImageModels(config).catch(() => [] as string[]),
+      ]);
       setFetchedModels(list);
+      setFetchedImageModels(imageList);
       setCustomModelMode(false);
+      let nextConfig = config;
+      let changed = false;
       if (!list.includes(config.model.trim())) {
         const preferred = list.includes('gemini-4-hydrogen') ? 'gemini-4-hydrogen' : list[0];
         if (preferred) {
-          const next = { ...config, model: preferred };
-          setConfig(next);
-          saveAiConfig(next);
+          nextConfig = { ...nextConfig, model: preferred };
+          changed = true;
         }
       }
+      if (!nextConfig.imageModel?.trim() && imageList.length > 0) {
+        const preferredImg =
+          activePreset?.suggestedImageModel && imageList.includes(activePreset.suggestedImageModel)
+            ? activePreset.suggestedImageModel
+            : imageList[0];
+        nextConfig = { ...nextConfig, imageModel: preferredImg };
+        changed = true;
+      }
+      if (changed) {
+        setConfig(nextConfig);
+        saveAiConfig(nextConfig);
+      }
+      const imgSummary =
+        imageList.length > 0 ? `，並篩選出 ${imageList.length} 個可用生圖模型` : '';
       setModelsNotice({
         ok: true,
-        text: `已載入 ${list.length} 個可用模型，請從下拉選單選擇。`,
+        text: `已載入 ${list.length} 個可用模型${imgSummary}，請從下拉選單選擇。`,
       });
     } catch (err) {
       setModelsNotice({
@@ -165,20 +223,21 @@ export function SettingsPage() {
         </div>
 
         <form className="stack-md" onSubmit={handleSave}>
-          <div>
-            <label className="label" htmlFor="ai-base-url">API Base URL（OpenAI 相容 `/chat/completions` 前綴）</label>
-            <input
-              id="ai-base-url"
-              className="input"
-              value={config.baseUrl}
-              onChange={(e) => {
-                setConfig({ ...config, baseUrl: e.target.value });
-                setFetchedModels([]);
-                setModelsNotice(null);
-              }}
-              placeholder="https://generativelanguage.googleapis.com/v1beta/openai"
-            />
-          </div>
+            <div>
+              <label className="label" htmlFor="ai-base-url">API Base URL（OpenAI 相容 `/chat/completions` 前綴）</label>
+              <input
+                id="ai-base-url"
+                className="input"
+                value={config.baseUrl}
+                onChange={(e) => {
+                  setConfig({ ...config, baseUrl: e.target.value });
+                  setFetchedModels([]);
+                  setFetchedImageModels([]);
+                  setModelsNotice(null);
+                }}
+                placeholder="https://generativelanguage.googleapis.com/v1beta/openai"
+              />
+            </div>
 
           <div className="grid-2">
             <div>
@@ -261,6 +320,67 @@ export function SettingsPage() {
                 </p>
               )}
             </div>
+          </div>
+
+          <div
+            id="image-model"
+            ref={imageSectionRef}
+            className="card-soft stack-sm"
+          >
+            <div className="row-wrap">
+              <ImageIcon size={17} color="var(--primary)" />
+              <label className="label" htmlFor="ai-image-model" style={{ marginBottom: 0 }}>
+                料理示意圖生圖模型（選填・點菜色「示意圖」時使用）
+              </label>
+            </div>
+            <p className="help-text" style={{ margin: 0 }}>
+              規劃菜單用的文字模型（如 <code>gemini-4-hydrogen</code>、<code>gpt-4o-mini</code>）通常無法產圖，因此示意圖會獨立使用這裡指定的產圖模型，並共用上方同一組 API Key。
+            </p>
+            {activePreset && (
+              <p className="help-text" style={{ margin: 0, color: 'var(--primary)' }}>
+                {activePreset.imageNote}
+              </p>
+            )}
+            <select
+              id="ai-image-model"
+              className="select"
+              value={customImageModelMode ? CUSTOM_MODEL_VALUE : currentImageModel}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === CUSTOM_MODEL_VALUE) {
+                  setCustomImageModelMode(true);
+                } else {
+                  setCustomImageModelMode(false);
+                  setConfig({ ...config, imageModel: val });
+                }
+              }}
+            >
+              <option value="">不啟用／稍後設定</option>
+              {imageModelOptions.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+              <option value={CUSTOM_MODEL_VALUE}>自行輸入其他生圖模型名稱…</option>
+            </select>
+            {customImageModelMode && (
+              <input
+                className="input"
+                aria-label="自訂生圖模型名稱"
+                value={config.imageModel ?? ''}
+                onChange={(e) => setConfig({ ...config, imageModel: e.target.value })}
+                placeholder="例如：gemini-3.1-flash-image 或 gpt-image-1-mini"
+              />
+            )}
+            {imageModelSuspicious && (
+              <div className="alert alert-warn row-wrap" style={{ marginTop: '0.25rem' }}>
+                <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+                <span>
+                  「{currentImageModel}」看起來不像支援產圖的模型，生圖可能會失敗；建議改選上方推薦的產圖模型（例如{' '}
+                  {activePreset?.suggestedImageModel || 'gemini-3.1-flash-image'}）。
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="row-wrap">

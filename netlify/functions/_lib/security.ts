@@ -4,6 +4,50 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 export const MAX_POST_BODY_BYTES = 200 * 1024;
 export const REPORT_HIDE_THRESHOLD = 3;
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidUuid(id: string): boolean {
+  return UUID_RE.test(id.trim());
+}
+
+export function escapeIlikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+export function sanitizePostForPublicResponse<
+  T extends {
+    prompt_public: boolean;
+    prompt: string;
+    content?: {
+      settings?: {
+        prompt?: string;
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    };
+  },
+>(post: T): T {
+  if (post.prompt_public) {
+    return post;
+  }
+  const sanitizedContent =
+    post.content && post.content.settings
+      ? {
+          ...post.content,
+          settings: {
+            ...post.content.settings,
+            prompt: '',
+          },
+        }
+      : post.content;
+
+  return {
+    ...post,
+    prompt: '',
+    ...(sanitizedContent !== undefined ? { content: sanitizedContent } : {}),
+  };
+}
+
 export function hashSecret(plain: string): string {
   const salt = randomBytes(16).toString('hex');
   const derived = scryptSync(plain, salt, 64).toString('hex');
@@ -88,6 +132,15 @@ export async function enforceRateLimit(
 
   if (upsertErr) {
     throw new Error(`更新限流計數失敗：${upsertErr.message}`);
+  }
+
+  // 偶發清理超過 48 小時的過期限流紀錄，避免長期累積佔用資料庫空間
+  if (Math.random() < 0.05) {
+    const cutoff = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+    void supabase.from('rate_limits').delete().lt('window_start', cutoff).then(
+      () => {},
+      () => {},
+    );
   }
 }
 

@@ -4,7 +4,13 @@ import { ArrowLeft, CalendarPlus, Lock } from 'lucide-react';
 import { DayCard } from '../components/DayCard';
 import { fetchPrivateLink } from '../lib/apiClient';
 import { DIET_RULES } from '../lib/dietRules';
-import { createLocalMenuRecord, loadMenus, saveMenus, setActiveMenuId } from '../lib/storage';
+import {
+  createLocalMenuRecord,
+  getLocalTodayIso,
+  loadMenus,
+  saveMenus,
+  setActiveMenuId,
+} from '../lib/storage';
 import type { MenuData } from '../lib/types';
 
 export function PrivateLinkPage() {
@@ -13,7 +19,7 @@ export function PrivateLinkPage() {
 
   const [content, setContent] = useState<MenuData | null>(null);
   const [createdAt, setCreatedAt] = useState('');
-  const [applyDate, setApplyDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [applyDate, setApplyDate] = useState(() => getLocalTodayIso());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 

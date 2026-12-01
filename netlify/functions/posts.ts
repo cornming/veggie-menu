@@ -6,6 +6,7 @@ import {
   assertBodySize,
   buildSearchText,
   enforceRateLimit,
+  escapeIlikePattern,
   hashIp,
   hashSecret,
   stripDatesFromMenu,
@@ -61,7 +62,7 @@ export default async function handler(req: Request, context: Context): Promise<R
         query = query.contains('tags', [tag]);
       }
       if (q) {
-        query = query.ilike('search_text', `%${q}%`);
+        query = query.ilike('search_text', `%${escapeIlikePattern(q.slice(0, 80))}%`);
       }
 
       query =

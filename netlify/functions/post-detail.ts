@@ -1,7 +1,12 @@
 import type { Context } from '@netlify/functions';
 import { z } from 'zod';
 import { getSupabaseAdmin } from './_lib/supabase.js';
-import { buildSearchText, verifySecret } from './_lib/security.js';
+import {
+  buildSearchText,
+  isValidUuid,
+  sanitizePostForPublicResponse,
+  verifySecret,
+} from './_lib/security.js';
 import { extractLastPathSegment, handleFunctionError, jsonResponse } from './_lib/http.js';
 
 const UpdatePostSchema = z.object({
@@ -22,6 +27,9 @@ export default async function handler(req: Request, _context: Context): Promise<
     const id = extractLastPathSegment(req.url);
     if (!id) {
       return jsonResponse(400, { error: '缺少貼文 ID' });
+    }
+    if (!isValidUuid(id)) {
+      return jsonResponse(400, { error: 'ID 格式不正確' });
     }
 
     if (req.method === 'GET') {
@@ -52,10 +60,17 @@ export default async function handler(req: Request, _context: Context): Promise<
         likedByMe = Boolean(likeRow);
       }
 
+      const sanitizedPost = sanitizePostForPublicResponse(
+        post as typeof post & {
+          prompt_public: boolean;
+          prompt: string;
+          content?: { settings?: { prompt?: string } };
+        },
+      );
+
       return jsonResponse(200, {
         post: {
-          ...post,
-          prompt: post.prompt_public ? post.prompt : '',
+          ...sanitizedPost,
           liked_by_me: likedByMe,
         },
       });

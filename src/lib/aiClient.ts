@@ -7,6 +7,7 @@ import {
 } from './schemas';
 import { DIET_RULES, MEAL_LABELS } from './dietRules';
 import { VEGETARIAN_DIET_GUIDELINES } from './healthGuidelines';
+import { compressDataUrlToJpeg } from './imageUtils';
 import type {
   AiConfig,
   DietType,
@@ -37,6 +38,9 @@ export interface AiPreset {
   suggestedModel: string;
   models: AiPresetModel[];
   note: string;
+  suggestedImageModel: string;
+  imageModels: AiPresetModel[];
+  imageNote: string;
 }
 
 export const AI_PRESETS: AiPreset[] = [
@@ -53,6 +57,13 @@ export const AI_PRESETS: AiPreset[] = [
       { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash（輕量快速）' },
     ],
     note: '可於 Google AI Studio 申請 API Key，支援瀏覽器直連；亦可點「讀取可用模型」載入最新清單。',
+    suggestedImageModel: 'gemini-3.1-flash-image',
+    imageModels: [
+      { id: 'gemini-3.1-flash-image', label: 'gemini-3.1-flash-image（推薦・快速產圖）' },
+      { id: 'gemini-2.5-flash-image', label: 'gemini-2.5-flash-image（輕量快速產圖）' },
+      { id: 'gemini-3-pro-image', label: 'gemini-3-pro-image（高畫質精緻產圖）' },
+    ],
+    imageNote: '使用原生 Gemini 產圖模型，共用同一組 Gemini API Key 即可生成料理示意圖。',
   },
   {
     id: 'openai',
@@ -65,6 +76,12 @@ export const AI_PRESETS: AiPreset[] = [
       { id: 'gpt-4.1', label: 'gpt-4.1' },
     ],
     note: '需有 OpenAI API 儲值額度。',
+    suggestedImageModel: 'gpt-image-1-mini',
+    imageModels: [
+      { id: 'gpt-image-1-mini', label: 'gpt-image-1-mini（推薦・平價產圖）' },
+      { id: 'gpt-image-1', label: 'gpt-image-1（高畫質產圖）' },
+    ],
+    imageNote: '透過 OpenAI Images API 產生料理示意圖（依張數計費）。',
   },
   {
     id: 'openrouter',
@@ -77,6 +94,13 @@ export const AI_PRESETS: AiPreset[] = [
       { id: 'openai/gpt-4o-mini', label: 'openai/gpt-4o-mini' },
     ],
     note: '單一 Key 可切換多種模型，支援瀏覽器直接呼叫。',
+    suggestedImageModel: 'google/gemini-3.1-flash-image',
+    imageModels: [
+      { id: 'google/gemini-3.1-flash-image', label: 'google/gemini-3.1-flash-image（推薦）' },
+      { id: 'google/gemini-2.5-flash-image', label: 'google/gemini-2.5-flash-image（平價快速）' },
+      { id: 'openai/gpt-image-1-mini', label: 'openai/gpt-image-1-mini' },
+    ],
+    imageNote: '透過 OpenRouter 多模態端點產圖，請選擇支援圖片輸出的模型。',
   },
   {
     id: 'azure',
@@ -89,6 +113,11 @@ export const AI_PRESETS: AiPreset[] = [
       { id: 'gpt-4o-mini', label: 'gpt-4o-mini' },
     ],
     note: '請將 <資源名稱> 改為你的 Azure AI Foundry 資源名稱，模型請選或輸入你的 Deployment 名稱。',
+    suggestedImageModel: 'gpt-image-1',
+    imageModels: [
+      { id: 'gpt-image-1', label: 'gpt-image-1（請改為您的生圖 Deployment 名稱）' },
+    ],
+    imageNote: '需先於 Azure AI Foundry 部署生圖模型（如 gpt-image-1）並填入對應 Deployment 名稱。',
   },
   {
     id: 'ollama',
@@ -101,6 +130,10 @@ export const AI_PRESETS: AiPreset[] = [
       { id: 'gemma3:12b', label: 'gemma3:12b' },
     ],
     note: '完全免費離線，需於本機啟動 Ollama 並允許 CORS（OLLAMA_ORIGINS=*）。',
+    suggestedImageModel: '',
+    imageModels: [],
+    imageNote:
+      'Ollama 本機目前以文字／視覺理解為主，大多不支援產圖；如需生成料理示意圖，建議切換為 Google Gemini、OpenAI 或 OpenRouter。',
   },
 ];
 
@@ -109,6 +142,7 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   baseUrl: AI_PRESETS[0].baseUrl,
   apiKey: '',
   model: AI_PRESETS[0].suggestedModel,
+  imageModel: AI_PRESETS[0].suggestedImageModel,
 };
 
 type ChatContentPart =
@@ -156,6 +190,84 @@ export function resolveModelsEndpoint(rawBaseUrl: string): string {
 const NON_CHAT_MODEL_RE =
   /embedding|imagen|veo|tts|whisper|dall-e|moderation|aqa|bison|gecko|text-embedding/i;
 
+const IMAGE_CAPABLE_MODEL_RE =
+  /image|banana|imagen|flux|dall-e|ideogram|seedream|recraft|stable-diffusion|sdxl/i;
+
+export function isLikelyImageCapableModel(modelId: string): boolean {
+  return IMAGE_CAPABLE_MODEL_RE.test(modelId.trim());
+}
+
+export function getSuggestedImageModelForConfig(config: AiConfig): string {
+  const lowerUrl = normalizeBaseUrl(config.baseUrl).toLowerCase();
+  if (lowerUrl.includes('localhost') || lowerUrl.includes('127.0.0.1') || config.presetId === 'ollama') {
+    return '';
+  }
+  if (lowerUrl.includes('generativelanguage.googleapis.com')) {
+    return 'gemini-3.1-flash-image';
+  }
+  if (lowerUrl.includes('openrouter.ai')) {
+    return 'google/gemini-3.1-flash-image';
+  }
+  if (lowerUrl.includes('.azure.com')) {
+    return 'gpt-image-1';
+  }
+  if (lowerUrl.includes('api.openai.com')) {
+    return 'gpt-image-1-mini';
+  }
+  const preset = AI_PRESETS.find((p) => p.id === config.presetId);
+  return preset?.suggestedImageModel ?? '';
+}
+
+export interface ResolvedImageEndpoint {
+  kind: 'gemini_native' | 'openrouter_chat' | 'openai_images';
+  endpoint: string;
+  useGoogleKeyHeader: boolean;
+}
+
+export function resolveImageEndpoint(
+  rawBaseUrl: string,
+  imageModel: string,
+): ResolvedImageEndpoint {
+  const baseUrl = normalizeBaseUrl(rawBaseUrl);
+  const cleanModel = imageModel.trim().replace(/^models\//, '');
+  const lowerUrl = baseUrl.toLowerCase();
+
+  if (lowerUrl.includes('generativelanguage.googleapis.com')) {
+    if (!cleanModel.toLowerCase().includes('imagen')) {
+      return {
+        kind: 'gemini_native',
+        endpoint: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`,
+        useGoogleKeyHeader: true,
+      };
+    }
+    return {
+      kind: 'openai_images',
+      endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/images/generations',
+      useGoogleKeyHeader: false,
+    };
+  }
+
+  if (lowerUrl.includes('openrouter.ai')) {
+    return {
+      kind: 'openrouter_chat',
+      endpoint: resolveChatEndpoint(baseUrl),
+      useGoogleKeyHeader: false,
+    };
+  }
+
+  let endpoint = `${baseUrl}/images/generations`;
+  if (baseUrl.includes('/images/generations')) {
+    endpoint = baseUrl;
+  } else if (baseUrl.endsWith('/chat/completions')) {
+    endpoint = `${baseUrl.slice(0, -'/chat/completions'.length)}/images/generations`;
+  }
+  return {
+    kind: 'openai_images',
+    endpoint,
+    useGoogleKeyHeader: false,
+  };
+}
+
 function isLocalEndpoint(baseUrl: string): boolean {
   return baseUrl.includes('localhost') || baseUrl.includes('127.0.0.1');
 }
@@ -164,6 +276,7 @@ function buildAuthHeaders(
   apiKey: string,
   useAzureHeader: boolean,
   includeJsonContentType: boolean,
+  useGoogleKeyHeader = false,
 ): Record<string, string> {
   const headers: Record<string, string> = {};
   if (includeJsonContentType) {
@@ -171,7 +284,9 @@ function buildAuthHeaders(
   }
   const trimmedKey = apiKey.trim();
   if (trimmedKey) {
-    if (useAzureHeader) {
+    if (useGoogleKeyHeader) {
+      headers['x-goog-api-key'] = trimmedKey;
+    } else if (useAzureHeader) {
       headers['api-key'] = trimmedKey;
     } else {
       headers.Authorization = `Bearer ${trimmedKey}`;
@@ -186,17 +301,37 @@ async function fetchAiEndpointWithProxyFallback(params: {
   apiKey: string;
   isLocal: boolean;
   useAzureHeader: boolean;
+  useGoogleKeyHeader?: boolean;
   payload?: Record<string, unknown>;
+  signal?: AbortSignal;
 }): Promise<Response> {
-  const { endpoint, method, apiKey, isLocal, useAzureHeader, payload } = params;
-  const headers = buildAuthHeaders(apiKey, useAzureHeader, method === 'POST');
+  const {
+    endpoint,
+    method,
+    apiKey,
+    isLocal,
+    useAzureHeader,
+    useGoogleKeyHeader = false,
+    payload,
+    signal,
+  } = params;
+  const headers = buildAuthHeaders(
+    apiKey,
+    useAzureHeader,
+    method === 'POST',
+    useGoogleKeyHeader,
+  );
   try {
     return await fetch(endpoint, {
       method,
       headers,
       body: method === 'POST' ? JSON.stringify(payload ?? {}) : undefined,
+      signal,
     });
   } catch (directErr) {
+    if (signal?.aborted || (directErr instanceof Error && directErr.name === 'AbortError')) {
+      throw directErr;
+    }
     // 若瀏覽器直連遭 CORS 阻擋且目標為公開 HTTPS，自動透過無狀態 /api/ai-proxy 備援轉發（不儲存金鑰）
     if (!isLocal && endpoint.startsWith('https://')) {
       try {
@@ -208,10 +343,15 @@ async function fetchAiEndpointWithProxyFallback(params: {
             method,
             apiKey: apiKey.trim(),
             useAzureHeader,
+            useGoogleKeyHeader,
             payload,
           }),
+          signal,
         });
       } catch (proxyErr) {
+        if (signal?.aborted || (proxyErr instanceof Error && proxyErr.name === 'AbortError')) {
+          throw proxyErr;
+        }
         const msg = proxyErr instanceof Error ? proxyErr.message : String(proxyErr);
         throw new Error(`無法連線至 AI 服務與中繼轉發端點：${msg}`);
       }
@@ -244,10 +384,22 @@ function makeDishId(): string {
   return `dish-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function createAbortError(message = '已取消生成'): Error {
+  const err = new Error(message);
+  err.name = 'AbortError';
+  return err;
+}
+
+export interface ChatCompletionOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
 export async function callChatCompletion(
   config: AiConfig,
   messages: ChatMessage[],
   expectJson: boolean,
+  options?: ChatCompletionOptions,
 ): Promise<string> {
   const baseUrl = normalizeBaseUrl(config.baseUrl);
   if (!baseUrl) {
@@ -261,8 +413,29 @@ export async function callChatCompletion(
     throw new Error('請先至「AI 設定」填入 API Key（本機 Ollama 除外）。');
   }
 
+  if (options?.signal?.aborted) {
+    throw createAbortError();
+  }
+
   const endpoint = resolveChatEndpoint(baseUrl);
   const useAzureHeader = baseUrl.includes('.azure.com');
+  const timeoutMs = options?.timeoutMs ?? 90_000;
+
+  const controller = new AbortController();
+  let abortReason: 'user' | 'timeout' | null = null;
+
+  const onExternalAbort = () => {
+    abortReason = 'user';
+    controller.abort();
+  };
+  options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+  const timer = setTimeout(() => {
+    if (!abortReason) {
+      abortReason = 'timeout';
+      controller.abort();
+    }
+  }, timeoutMs);
 
   const doRequest = async (useJsonFormat: boolean): Promise<Response> => {
     const payload: Record<string, unknown> = {
@@ -280,48 +453,62 @@ export async function callChatCompletion(
       isLocal,
       useAzureHeader,
       payload,
+      signal: controller.signal,
     });
   };
 
-  let res = await doRequest(expectJson);
-  if (expectJson && res.status === 400) {
-    // 部分 OpenAI 相容端點不支援 response_format: json_object，自動降級重試
-    res = await doRequest(false);
-  }
+  try {
+    let res = await doRequest(expectJson);
+    if (expectJson && res.status === 400) {
+      // 部分 OpenAI 相容端點不支援 response_format: json_object，自動降級重試
+      res = await doRequest(false);
+    }
 
-  if (res.status === 401 || res.status === 403) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(
-      `API Key 驗證失敗（HTTP ${res.status}），請檢查 Key 是否正確、未設定網域限制或仍有權限。${errText ? `（${errText.slice(0, 120)}）` : ''}`,
-    );
-  }
-  if (res.status === 429) {
-    throw new Error('已達 AI 服務頻率或額度上限（429），請稍候再試或更換模型／API Key。');
-  }
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    if (
-      res.status === 400 &&
-      /image|vision|multimodal|content/i.test(errText)
-    ) {
+    if (res.status === 401 || res.status === 403) {
+      const errText = await res.text().catch(() => '');
       throw new Error(
-        '目前設定的模型可能不支援圖片辨識（HTTP 400），建議到「AI 設定」改用支援視覺的模型（如 gpt-4.1、gpt-4o-mini 或 gemini-4-hydrogen）。',
+        `API Key 驗證失敗（HTTP ${res.status}），請檢查 Key 是否正確、未設定網域限制或仍有權限。${errText ? `（${errText.slice(0, 120)}）` : ''}`,
       );
     }
-    throw new Error(`AI 服務回應錯誤（HTTP ${res.status}）：${errText.slice(0, 200)}`);
-  }
+    if (res.status === 429) {
+      throw new Error('已達 AI 服務頻率或額度上限（429），請稍候再試或更換模型／API Key。');
+    }
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      if (
+        res.status === 400 &&
+        /image|vision|multimodal|content/i.test(errText)
+      ) {
+        throw new Error(
+          '目前設定的模型可能不支援圖片辨識（HTTP 400），建議到「AI 設定」改用支援視覺的模型（如 gpt-4.1、gpt-4o-mini 或 gemini-4-hydrogen）。',
+        );
+      }
+      throw new Error(`AI 服務回應錯誤（HTTP ${res.status}）：${errText.slice(0, 200)}`);
+    }
 
-  const data = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  const content = data?.choices?.[0]?.message?.content;
-  if (!content || typeof content !== 'string') {
-    throw new Error('AI 回傳格式異常，找不到回覆內容。');
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const content = data?.choices?.[0]?.message?.content;
+    if (!content || typeof content !== 'string') {
+      throw new Error('AI 回傳格式異常，找不到回覆內容。');
+    }
+    return content;
+  } catch (err) {
+    if (abortReason === 'user' || options?.signal?.aborted) {
+      throw createAbortError();
+    }
+    if (abortReason === 'timeout') {
+      throw new Error('AI 回應逾時，請稍後重試或減少單批天數。');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    options?.signal?.removeEventListener('abort', onExternalAbort);
   }
-  return content;
 }
 
-export async function fetchAvailableModels(config: AiConfig): Promise<string[]> {
+async function fetchRawModelIds(config: AiConfig): Promise<string[]> {
   const baseUrl = normalizeBaseUrl(config.baseUrl);
   if (!baseUrl) {
     throw new Error('請先至「AI 設定」填寫 API Base URL。');
@@ -379,7 +566,11 @@ export async function fetchAvailableModels(config: AiConfig): Promise<string[]> 
   if (unique.length === 0) {
     throw new Error('此 AI 服務未回傳任何可用模型。');
   }
+  return unique;
+}
 
+export async function fetchAvailableModels(config: AiConfig): Promise<string[]> {
+  const unique = await fetchRawModelIds(config);
   const filtered = unique.filter((id) => !NON_CHAT_MODEL_RE.test(id));
   const pool = filtered.length > 0 ? filtered : unique;
 
@@ -392,6 +583,13 @@ export async function fetchAvailableModels(config: AiConfig): Promise<string[]> 
     const diff = rank(a) - rank(b);
     return diff !== 0 ? diff : a.localeCompare(b);
   });
+}
+
+export async function fetchAvailableImageModels(config: AiConfig): Promise<string[]> {
+  const unique = await fetchRawModelIds(config);
+  return unique
+    .filter((id) => isLikelyImageCapableModel(id))
+    .sort((a, b) => a.localeCompare(b));
 }
 
 const MODEL_GROUP_ORDER = [
@@ -525,17 +723,30 @@ function addDaysToIso(startDate: string, offset: number): string {
   return `${y}-${m}-${d}`;
 }
 
+export interface GenerateMenuBatchOptions {
+  signal?: AbortSignal;
+  previousDishNames?: string[];
+}
+
 export async function generateMenuBatch(
   config: AiConfig,
   settings: MenuSettings,
   startDayIndex: number,
   batchCount: number,
   startDate?: string,
+  options?: GenerateMenuBatchOptions,
 ): Promise<MenuDay[]> {
   const mealsDesc = settings.meals.map((m) => `${m}(${MEAL_LABELS[m]})`).join('、');
   const systemPrompt = buildDietAndHealthSystemPrompt(settings);
+  const recentDishNames = Array.from(
+    new Set((options?.previousDishNames ?? []).map((s) => s.trim()).filter(Boolean)),
+  ).slice(-30);
+  const diversityNote =
+    recentDishNames.length > 0
+      ? `\n前幾批已安排過以下菜色，請盡量變換不同主菜與烹調方式，減少重複：${recentDishNames.join('、')}。`
+      : '';
   const userPrompt = `請規劃第 ${startDayIndex} 天到第 ${startDayIndex + batchCount - 1} 天（共 ${batchCount} 天）的素食菜單。
-每天包含餐次：${mealsDesc}。
+每天包含餐次：${mealsDesc}。${diversityNote}
 
 請嚴格依照以下 JSON 格式輸出：
 {
@@ -570,6 +781,7 @@ export async function generateMenuBatch(
           { role: 'user', content: userPrompt },
         ],
         true,
+        { signal: options?.signal },
       );
       const parsedJson = JSON.parse(extractJsonText(raw));
       const validated = AiBatchResponseSchema.parse(parsedJson);
@@ -592,6 +804,9 @@ export async function generateMenuBatch(
         };
       });
     } catch (err) {
+      if (options?.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        throw err;
+      }
       lastError = err;
     }
   }
@@ -604,6 +819,7 @@ export async function generateMenuSummary(
   config: AiConfig,
   settings: MenuSettings,
   days: MenuDay[],
+  options?: { signal?: AbortSignal },
 ): Promise<string> {
   const dishNames = days
     .map(
@@ -628,6 +844,7 @@ export async function generateMenuSummary(
       },
     ],
     false,
+    { signal: options?.signal },
   );
   return reply.trim();
 }
@@ -638,10 +855,14 @@ export async function regenerateDish(
   mealType: MealType,
   currentDish: Dish,
   existingNames: string[],
+  reason?: string,
 ): Promise<Dish> {
   const systemPrompt = buildDietAndHealthSystemPrompt(settings);
+  const reasonLine = reason?.trim()
+    ? `\n- 使用者希望換菜的原因／偏好：${reason.trim()}`
+    : '';
   const userPrompt = `請幫「${MEAL_LABELS[mealType]}」更換一道新的素食菜色，取代原本的「${currentDish.name}」。
-請避開以下同日／同餐已有菜色：${existingNames.join('、') || '無'}。
+請避開以下同日／同餐已有菜色：${existingNames.join('、') || '無'}。${reasonLine}
 ingredients 每項主要食材都必須依「${settings.servings} 人份」標註大約採買數量與台灣常用單位（例如 "板豆腐 1塊"、"高麗菜 200g"）。
 回傳純 JSON：
 {
@@ -724,6 +945,7 @@ export interface GenerateFridgeMenuParams {
   servings: number;
   timeLimit: number;
   strictMode: FridgeStrictMode;
+  avoid?: string[];
   prompt: string;
 }
 
@@ -739,7 +961,7 @@ export async function generateFridgeMenu(
     dietType: params.dietType,
     meals,
     servings: params.servings,
-    avoid: [],
+    avoid: params.avoid ?? [],
     prompt: params.prompt.trim(),
     timeLimit: params.timeLimit,
     budget: 'normal',
@@ -911,4 +1133,232 @@ export async function recognizeFridgeIngredients(
   throw lastError instanceof Error
     ? new Error(`冰箱照片辨識失敗：${lastError.message}`)
     : new Error('冰箱照片辨識失敗');
+}
+
+export function buildDishImagePrompt(
+  dish: Pick<Dish, 'name' | 'desc' | 'ingredients'>,
+  dietType: DietType,
+): string {
+  const rule = DIET_RULES[dietType];
+  const restrictions: string[] = ['no meat, no poultry, no fish, no seafood'];
+  if (!rule.allowEgg) restrictions.push('no eggs');
+  if (!rule.allowDairy) restrictions.push('no cheese, no dairy cream, no butter');
+  if (!rule.allowFivePungent) restrictions.push('no scallions, no green onions, no garlic, no onions');
+
+  const ingText =
+    dish.ingredients.length > 0 ? dish.ingredients.slice(0, 8).join('、') : '當季蔬菜與豆製品';
+  const descText = dish.desc ? `特色：${dish.desc}。` : '';
+
+  return [
+    `一道台灣家常素食料理「${dish.name}」的美食攝影示意圖。`,
+    descText,
+    `主要食材包含：${ingText}。`,
+    `飲食屬性：${rule.label}（嚴格遵守：${restrictions.join(', ')}）。`,
+    '構圖風格：溫潤自然的日間窗光，盛裝於簡約陶瓷餐盤並置於淺色木質餐桌上，4:3 橫式美食攝影，食慾感佳、色澤自然真實。',
+    '畫面中絕對不要出現任何文字、字幕、標籤、LOGO 或浮水印。',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+function extractImageUrlFromResponse(
+  kind: ResolvedImageEndpoint['kind'],
+  data: Record<string, unknown>,
+): string | null {
+  if (kind === 'gemini_native') {
+    const candidates = data.candidates as
+      | Array<{
+          content?: {
+            parts?: Array<{
+              inlineData?: { mimeType?: string; data?: string };
+              inline_data?: { mime_type?: string; data?: string };
+            }>;
+          };
+        }>
+      | undefined;
+    const parts = candidates?.[0]?.content?.parts ?? [];
+    for (const part of parts) {
+      const inline = part.inlineData ?? part.inline_data;
+      const b64 = inline?.data;
+      if (typeof b64 === 'string' && b64.trim()) {
+        const mime =
+          (part.inlineData?.mimeType || part.inline_data?.mime_type || 'image/png').trim();
+        return `data:${mime};base64,${b64.trim()}`;
+      }
+    }
+    return null;
+  }
+
+  if (kind === 'openrouter_chat') {
+    const choices = data.choices as
+      | Array<{
+          message?: {
+            images?: Array<{ image_url?: { url?: string }; url?: string }>;
+            content?: unknown;
+          };
+        }>
+      | undefined;
+    const msg = choices?.[0]?.message;
+    const firstImg = msg?.images?.[0];
+    const fromImages = firstImg?.image_url?.url ?? firstImg?.url;
+    if (typeof fromImages === 'string' && fromImages.trim()) {
+      return fromImages.trim();
+    }
+    if (Array.isArray(msg?.content)) {
+      for (const part of msg.content as Array<{ type?: string; image_url?: { url?: string } }>) {
+        if (part?.type === 'image_url' && typeof part.image_url?.url === 'string') {
+          return part.image_url.url.trim();
+        }
+      }
+    }
+    return null;
+  }
+
+  const items = data.data as Array<{ b64_json?: string; url?: string }> | undefined;
+  const first = items?.[0];
+  if (typeof first?.b64_json === 'string' && first.b64_json.trim()) {
+    return `data:image/png;base64,${first.b64_json.trim()}`;
+  }
+  if (typeof first?.url === 'string' && first.url.trim()) {
+    return first.url.trim();
+  }
+  return null;
+}
+
+export async function generateDishIllustration(
+  config: AiConfig,
+  dish: Pick<Dish, 'name' | 'desc' | 'ingredients'>,
+  dietType: DietType,
+  options?: ChatCompletionOptions,
+): Promise<string> {
+  const baseUrl = normalizeBaseUrl(config.baseUrl);
+  if (!baseUrl) {
+    throw new Error('請先至「AI 設定」填寫 API Base URL。');
+  }
+  const isLocal = isLocalEndpoint(baseUrl);
+  if (!config.apiKey.trim() && !isLocal) {
+    throw new Error('請先至「AI 設定」填入 API Key（本機 Ollama 除外）。');
+  }
+
+  const imageModel = (config.imageModel ?? '').trim();
+  if (!imageModel) {
+    throw new Error(
+      '尚未設定「料理示意圖生圖模型」，請先至「AI 設定」選擇支援產圖的模型（如 gemini-3.1-flash-image 或 gpt-image-1-mini）。',
+    );
+  }
+
+  if (options?.signal?.aborted) {
+    throw createAbortError();
+  }
+
+  const resolved = resolveImageEndpoint(baseUrl, imageModel);
+  const useAzureHeader = baseUrl.includes('.azure.com');
+  const prompt = buildDishImagePrompt(dish, dietType);
+  const timeoutMs = options?.timeoutMs ?? 90_000;
+
+  const controller = new AbortController();
+  let abortReason: 'user' | 'timeout' | null = null;
+  const onExternalAbort = () => {
+    abortReason = 'user';
+    controller.abort();
+  };
+  options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
+  const timer = setTimeout(() => {
+    if (!abortReason) {
+      abortReason = 'timeout';
+      controller.abort();
+    }
+  }, timeoutMs);
+
+  const sendImageRequest = async (includeResponseFormat: boolean): Promise<Response> => {
+    let payload: Record<string, unknown>;
+    if (resolved.kind === 'gemini_native') {
+      payload = {
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseModalities: ['IMAGE', 'TEXT'],
+          imageConfig: { aspectRatio: '4:3' },
+        },
+      };
+    } else if (resolved.kind === 'openrouter_chat') {
+      payload = {
+        model: imageModel,
+        modalities: ['image', 'text'],
+        messages: [{ role: 'user', content: prompt }],
+      };
+    } else {
+      payload = {
+        model: imageModel,
+        prompt,
+        n: 1,
+        size: '1024x1024',
+        ...(includeResponseFormat ? { response_format: 'b64_json' } : {}),
+      };
+    }
+
+    return fetchAiEndpointWithProxyFallback({
+      endpoint: resolved.endpoint,
+      method: 'POST',
+      apiKey: config.apiKey,
+      isLocal,
+      useAzureHeader,
+      useGoogleKeyHeader: resolved.useGoogleKeyHeader,
+      payload,
+      signal: controller.signal,
+    });
+  };
+
+  try {
+    const isGeminiImagen =
+      resolved.kind === 'openai_images' &&
+      baseUrl.toLowerCase().includes('generativelanguage.googleapis.com');
+    let res = await sendImageRequest(isGeminiImagen);
+
+    if (resolved.kind === 'openai_images' && res.status === 400) {
+      res = await sendImageRequest(!isGeminiImagen);
+    }
+
+    if (res.status === 401 || res.status === 403) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(
+        `API Key 驗證失敗（HTTP ${res.status}），無法生成示意圖。${errText ? `（${errText.slice(0, 120)}）` : ''}`,
+      );
+    }
+    if (res.status === 429) {
+      throw new Error('已達 AI 生圖頻率或額度上限（429），請稍候再試或更換模型／API Key。');
+    }
+
+    const unsupportedMsg = `目前的生圖模型（${imageModel}）可能不支援產生圖片，請至「AI 設定 → 料理示意圖生圖模型」改選支援產圖的模型（例如 gemini-3.1-flash-image 或 gpt-image-1-mini）。`;
+
+    if (res.status === 400 || res.status === 404) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`${unsupportedMsg}${errText ? `（${errText.slice(0, 120)}）` : ''}`);
+    }
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`AI 生圖服務回應錯誤（HTTP ${res.status}）：${errText.slice(0, 200)}`);
+    }
+
+    const data = (await res.json()) as Record<string, unknown>;
+    const imageUrl = extractImageUrlFromResponse(resolved.kind, data);
+    if (!imageUrl) {
+      throw new Error(unsupportedMsg);
+    }
+
+    if (imageUrl.startsWith('data:image/')) {
+      return compressDataUrlToJpeg(imageUrl, 640, 0.78);
+    }
+    return imageUrl;
+  } catch (err) {
+    if (abortReason === 'user' || options?.signal?.aborted) {
+      throw createAbortError();
+    }
+    if (abortReason === 'timeout') {
+      throw new Error('AI 生圖逾時，請稍後再試。');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    options?.signal?.removeEventListener('abort', onExternalAbort);
+  }
 }

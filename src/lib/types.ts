@@ -35,6 +35,7 @@ export interface AiConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
+  imageModel?: string;
 }
 
 export interface BoardPostSummary {

@@ -8,6 +8,7 @@ export interface DietRuleInfo {
   allowDairy: boolean;
   allowFivePungent: boolean;
   allowAlcohol: boolean;
+  allowHoney: boolean;
   promptRule: string;
 }
 
@@ -20,6 +21,7 @@ export const DIET_RULES: Record<DietType, DietRuleInfo> = {
     allowDairy: false,
     allowFivePungent: false,
     allowAlcohol: false,
+    allowHoney: false,
     promptRule:
       '嚴格全素（純素）：絕對禁止任何肉類、禽類、魚蝦海鮮、動物油脂/高湯、明膠、蛋類、奶製品、蜂蜜，以及五辛（蔥、蒜、韭、蕎頭、興渠、洋蔥、紅蔥頭）與酒類調味（米酒、料理酒、紹興酒、味醂等）。',
   },
@@ -31,6 +33,7 @@ export const DIET_RULES: Record<DietType, DietRuleInfo> = {
     allowDairy: false,
     allowFivePungent: false,
     allowAlcohol: false,
+    allowHoney: true,
     promptRule:
       '蛋素：可包含蛋類（雞蛋、鴨蛋等），但絕對禁止肉類、海鮮、動物油脂/高湯、奶製品（牛奶、起司、奶油、鮮奶油等）、五辛（蔥、蒜、韭、蕎頭、興渠、洋蔥、紅蔥頭）與酒類調味（米酒、料理酒、味醂等）。',
   },
@@ -42,6 +45,7 @@ export const DIET_RULES: Record<DietType, DietRuleInfo> = {
     allowDairy: true,
     allowFivePungent: false,
     allowAlcohol: false,
+    allowHoney: true,
     promptRule:
       '奶素：可包含乳製品（牛奶、起司、優格、奶油等），但絕對禁止肉類、海鮮、動物油脂/高湯、蛋類（雞蛋、鴨蛋、美乃滋等）、五辛（蔥、蒜、韭、蕎頭、興渠、洋蔥、紅蔥頭）與酒類調味（米酒、料理酒、味醂等）。',
   },
@@ -53,6 +57,7 @@ export const DIET_RULES: Record<DietType, DietRuleInfo> = {
     allowDairy: true,
     allowFivePungent: false,
     allowAlcohol: false,
+    allowHoney: true,
     promptRule:
       '蛋奶素：可包含蛋類與奶製品，但絕對禁止肉類、海鮮、動物油脂/高湯，以及五辛（蔥、蒜、韭、蕎頭、興渠、洋蔥、紅蔥頭）與酒類調味（米酒、料理酒、味醂等）。',
   },
@@ -64,6 +69,7 @@ export const DIET_RULES: Record<DietType, DietRuleInfo> = {
     allowDairy: false,
     allowFivePungent: true,
     allowAlcohol: true,
+    allowHoney: true,
     promptRule:
       '植物五辛素（依衛福部標示，不含蛋奶）：可使用蔥、蒜、韭、洋蔥等植物五辛，但絕對禁止肉類、禽類、魚蝦海鮮、動物油脂/高湯，以及蛋類與奶製品。',
   },
@@ -112,9 +118,12 @@ const SAFE_VEG_TERMS = [
   '無奶',
   '植物肉',
   '未來肉',
+  '素肉片',
+  '素食肉燥',
+  '素魚板',
 ];
 
-const SAFE_EGG_TERMS = ['蛋白質', '蛋白粉', '蛋黃果', '鐵蛋素', '高蛋白'];
+const SAFE_EGG_TERMS = ['蛋白質', '蛋白粉', '蛋黃果', '鐵蛋素', '高蛋白', '素蛋', '植物蛋', '純素美乃滋'];
 
 const SAFE_DAIRY_TERMS = [
   '豆奶',
@@ -294,6 +303,8 @@ const ALCOHOL_KEYWORDS = [
   '威士忌',
 ];
 
+const HONEY_KEYWORDS = ['蜂蜜', '蜂王乳', '蜂膠'];
+
 function stripTerms(text: string, terms: string[]): string {
   let out = text;
   for (const term of terms) {
@@ -322,12 +333,11 @@ function collectMatches(
   }
 }
 
-export function checkDishViolations(
-  dish: Pick<Dish, 'name' | 'desc' | 'ingredients'>,
+function checkTextViolations(
+  rawText: string,
   dietType: DietType,
   avoidList: string[] = [],
 ): ViolationItem[] {
-  const rawText = [dish.name, dish.desc, ...(dish.ingredients ?? [])].join(' ');
   const rule = DIET_RULES[dietType];
   const seen = new Set<string>();
   const results: ViolationItem[] = [];
@@ -358,7 +368,12 @@ export function checkDishViolations(
     collectMatches(rawText, ALCOHOL_KEYWORDS, '酒類調味', seen, results);
   }
 
-  // 6. 使用者忌口／過敏食材
+  // 6. 蜂蜜檢查（全素避開）
+  if (!rule.allowHoney) {
+    collectMatches(rawText, HONEY_KEYWORDS, '蜂蜜製品', seen, results);
+  }
+
+  // 7. 使用者忌口／過敏食材
   const lowerRaw = rawText.toLowerCase();
   for (const rawAvoid of avoidList) {
     const kw = rawAvoid.trim();
@@ -373,4 +388,27 @@ export function checkDishViolations(
   }
 
   return results;
+}
+
+export function checkDishViolations(
+  dish: Pick<Dish, 'name' | 'desc' | 'ingredients' | 'recipe'>,
+  dietType: DietType,
+  avoidList: string[] = [],
+): ViolationItem[] {
+  const rawText = [
+    dish.name,
+    dish.desc,
+    ...(dish.ingredients ?? []),
+    ...(dish.recipe?.steps ?? []),
+  ].join(' ');
+  return checkTextViolations(rawText, dietType, avoidList);
+}
+
+export function checkTipViolations(
+  tip: string,
+  dietType: DietType,
+  avoidList: string[] = [],
+): ViolationItem[] {
+  if (!tip.trim()) return [];
+  return checkTextViolations(tip, dietType, avoidList);
 }

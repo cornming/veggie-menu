@@ -254,4 +254,46 @@ describe('shoppingList', () => {
       'pantry',
     ]);
   });
+
+  it('merges ingredient synonyms and converts mixed gram + unit totals', () => {
+    const days: MenuDay[] = [
+      {
+        dayIndex: 1,
+        meals: [
+          {
+            type: 'lunch',
+            dishes: [
+              {
+                id: 'syn-1',
+                name: '蔬菜炒豆干',
+                desc: '',
+                ingredients: ['紅蘿蔔 100g', '蕃茄 1顆', '豆乾 150g', '青花菜 150g', '高麗菜 300g'],
+              },
+              {
+                id: 'syn-2',
+                name: '蔬菜湯',
+                desc: '',
+                ingredients: ['胡蘿蔔 80g', '番茄 2顆', '豆干 100g', '花椰菜 150g', '高麗菜 半顆'],
+              },
+            ],
+          },
+        ],
+        tip: '',
+      },
+    ];
+
+    const items = aggregateDishesToItems(days);
+    expect(items.find((i) => i.name === '紅蘿蔔')).toBeUndefined();
+    expect(items.find((i) => i.name === '蕃茄')).toBeUndefined();
+    expect(items.find((i) => i.name === '豆乾')).toBeUndefined();
+    expect(items.find((i) => i.name === '青花菜')).toBeUndefined();
+
+    expect(items.find((i) => i.name === '胡蘿蔔')?.quantitySummary).toBe('約 180 g');
+    expect(items.find((i) => i.name === '番茄')?.quantitySummary).toBe('約 3 顆');
+    expect(items.find((i) => i.name === '豆干')?.quantitySummary).toBe('約 250 g');
+    expect(items.find((i) => i.name === '花椰菜')?.quantitySummary).toBe('約 300 g');
+
+    const cabbage = items.find((i) => i.name === '高麗菜');
+    expect(cabbage?.purchaseSuggestion).toBe('建議買 1 顆');
+  });
 });

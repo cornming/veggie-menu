@@ -48,7 +48,14 @@ export default async function handler(req: Request, context: Context): Promise<R
       const ipHash = hashIp(getClientIp(req, context));
       await enforceRateLimit(supabase, ipHash, 'create_private_link', 20);
 
-      const parsed = CreatePrivateLinkSchema.safeParse(JSON.parse(rawBody));
+      let parsedBody: unknown;
+      try {
+        parsedBody = JSON.parse(rawBody);
+      } catch {
+        return jsonResponse(400, { error: 'JSON 格式不正確' });
+      }
+
+      const parsed = CreatePrivateLinkSchema.safeParse(parsedBody);
       if (!parsed.success) {
         return jsonResponse(400, { error: '菜單格式不正確' });
       }

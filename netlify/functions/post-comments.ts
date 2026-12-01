@@ -6,6 +6,7 @@ import {
   generateRandomBase64UrlId,
   hashIp,
   hashSecret,
+  isValidUuid,
 } from './_lib/security.js';
 import {
   extractPostIdFromSubroute,
@@ -25,6 +26,7 @@ export default async function handler(req: Request, context: Context): Promise<R
     const supabase = getSupabaseAdmin();
     const postId = extractPostIdFromSubroute(req.url);
     if (!postId) return jsonResponse(400, { error: '缺少貼文 ID' });
+    if (!isValidUuid(postId)) return jsonResponse(400, { error: 'ID 格式不正確' });
 
     if (req.method === 'GET') {
       const { data: comments, error } = await supabase

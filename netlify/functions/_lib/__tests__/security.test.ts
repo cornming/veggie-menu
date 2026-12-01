@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   assertBodySize,
   buildSearchText,
+  escapeIlikePattern,
   generateRandomBase64UrlId,
   hashIp,
   hashSecret,
+  isValidUuid,
   PayloadTooLargeError,
+  sanitizePostForPublicResponse,
   stripDatesFromMenu,
   verifyAdminPassword,
   verifySecret,
@@ -69,5 +72,32 @@ describe('netlify security helpers', () => {
     const id = generateRandomBase64UrlId(16);
     expect(id).toHaveLength(22);
     expect(id).toMatch(/^[A-Za-z0-9_-]+$/);
+  });
+
+  it('sanitizes private prompt in both top-level and content.settings when prompt_public is false', () => {
+    const basePost = {
+      id: '11111111-1111-4111-8111-111111111111',
+      prompt_public: false,
+      prompt: '秘密提示詞',
+      content: {
+        version: 1,
+        settings: { dietType: 'vegan', prompt: '秘密提示詞' },
+        days: [],
+      },
+    };
+    const hidden = sanitizePostForPublicResponse(basePost);
+    expect(hidden.prompt).toBe('');
+    expect(hidden.content.settings.prompt).toBe('');
+    expect(basePost.content.settings.prompt).toBe('秘密提示詞');
+
+    const shown = sanitizePostForPublicResponse({ ...basePost, prompt_public: true });
+    expect(shown.prompt).toBe('秘密提示詞');
+    expect(shown.content.settings.prompt).toBe('秘密提示詞');
+  });
+
+  it('validates UUID format and escapes ILIKE wildcard characters', () => {
+    expect(isValidUuid('550e8400-e29b-41d4-a716-446655440000')).toBe(true);
+    expect(isValidUuid('not-a-uuid')).toBe(false);
+    expect(escapeIlikePattern('100%_豆腐\\測試')).toBe('100\\%\\_豆腐\\\\測試');
   });
 });

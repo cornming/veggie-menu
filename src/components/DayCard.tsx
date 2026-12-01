@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { useDroppable } from '@dnd-kit/core';
-import { Lightbulb, Plus, RefreshCw } from 'lucide-react';
-import { MEAL_LABELS } from '../lib/dietRules';
+import { AlertTriangle, Lightbulb, Plus, RefreshCw } from 'lucide-react';
+import { checkTipViolations, MEAL_LABELS } from '../lib/dietRules';
 import type { BoardComment, DietType, Dish, MealType, MenuDay } from '../lib/types';
 import { DishCard } from './DishCard';
 
@@ -14,14 +14,21 @@ interface MealBucketProps {
   avoidList: string[];
   readOnly?: boolean;
   dishCommentsMap?: Map<string, BoardComment[]>;
+  dishImagesMap?: Record<string, string>;
+  hasAiKey?: boolean;
+  hasImageModelReady?: boolean;
+  suggestedImageModel?: string;
   onAddDishComment?: (dishId: string, nickname: string, body: string) => Promise<void>;
   onDeleteDishComment?: (commentId: string) => Promise<void>;
   onReportDishComment?: (commentId: string) => Promise<void>;
   onAddDish?: (mealType: MealType, dish: Dish) => void;
-  onReplaceDish?: (mealType: MealType, dish: Dish) => Promise<void>;
+  onReplaceDish?: (mealType: MealType, dish: Dish, reason?: string) => Promise<void>;
   onUpdateDish?: (mealType: MealType, dish: Dish) => void;
   onDeleteDish?: (mealType: MealType, dishId: string) => void;
   onFetchRecipe?: (mealType: MealType, dish: Dish) => Promise<void>;
+  onGenerateDishImage?: (dish: Dish) => Promise<void>;
+  onRemoveDishImage?: (dishId: string) => void;
+  onQuickApplyImageModel?: (dish: Dish, modelId: string) => Promise<void>;
 }
 
 function MealBucket({
@@ -32,6 +39,10 @@ function MealBucket({
   avoidList,
   readOnly,
   dishCommentsMap,
+  dishImagesMap,
+  hasAiKey,
+  hasImageModelReady,
+  suggestedImageModel,
   onAddDishComment,
   onDeleteDishComment,
   onReportDishComment,
@@ -40,6 +51,9 @@ function MealBucket({
   onUpdateDish,
   onDeleteDish,
   onFetchRecipe,
+  onGenerateDishImage,
+  onRemoveDishImage,
+  onQuickApplyImageModel,
 }: MealBucketProps) {
   const containerId = `meal:${dayIndex}:${mealType}`;
   const { setNodeRef } = useDroppable({ id: containerId });
@@ -94,13 +108,30 @@ function MealBucket({
               avoidList={avoidList}
               readOnly={readOnly}
               dishComments={dishCommentsMap?.get(dish.id) ?? []}
+              dishImageUrl={dishImagesMap?.[dish.id]}
+              hasAiKey={hasAiKey}
+              hasImageModelReady={hasImageModelReady}
+              suggestedImageModel={suggestedImageModel}
               onAddDishComment={onAddDishComment}
               onDeleteDishComment={onDeleteDishComment}
               onReportDishComment={onReportDishComment}
-              onReplaceDish={onReplaceDish ? () => onReplaceDish(mealType, dish) : undefined}
+              onReplaceDish={
+                onReplaceDish ? (reason) => onReplaceDish(mealType, dish, reason) : undefined
+              }
               onUpdateDish={onUpdateDish ? (u) => onUpdateDish(mealType, u) : undefined}
               onDeleteDish={onDeleteDish ? () => onDeleteDish(mealType, dish.id) : undefined}
               onFetchRecipe={onFetchRecipe ? () => onFetchRecipe(mealType, dish) : undefined}
+              onGenerateImage={
+                onGenerateDishImage ? () => onGenerateDishImage(dish) : undefined
+              }
+              onRemoveImage={
+                onRemoveDishImage ? () => onRemoveDishImage(dish.id) : undefined
+              }
+              onQuickApplyImageModel={
+                onQuickApplyImageModel
+                  ? (modelId) => onQuickApplyImageModel(dish, modelId)
+                  : undefined
+              }
             />
           ))}
           {dishes.length === 0 && (
@@ -152,15 +183,22 @@ interface DayCardProps {
   showDate?: boolean;
   readOnly?: boolean;
   dishCommentsMap?: Map<string, BoardComment[]>;
+  dishImagesMap?: Record<string, string>;
+  hasAiKey?: boolean;
+  hasImageModelReady?: boolean;
+  suggestedImageModel?: string;
   onAddDishComment?: (dishId: string, nickname: string, body: string) => Promise<void>;
   onDeleteDishComment?: (commentId: string) => Promise<void>;
   onReportDishComment?: (commentId: string) => Promise<void>;
   onRegenerateDay?: (dayIndex: number) => Promise<void>;
   onAddDish?: (dayIndex: number, mealType: MealType, dish: Dish) => void;
-  onReplaceDish?: (dayIndex: number, mealType: MealType, dish: Dish) => Promise<void>;
+  onReplaceDish?: (dayIndex: number, mealType: MealType, dish: Dish, reason?: string) => Promise<void>;
   onUpdateDish?: (dayIndex: number, mealType: MealType, dish: Dish) => void;
   onDeleteDish?: (dayIndex: number, mealType: MealType, dishId: string) => void;
   onFetchRecipe?: (dayIndex: number, mealType: MealType, dish: Dish) => Promise<void>;
+  onGenerateDishImage?: (dish: Dish) => Promise<void>;
+  onRemoveDishImage?: (dishId: string) => void;
+  onQuickApplyImageModel?: (dish: Dish, modelId: string) => Promise<void>;
 }
 
 export function DayCard({
@@ -170,6 +208,10 @@ export function DayCard({
   showDate = true,
   readOnly = false,
   dishCommentsMap,
+  dishImagesMap,
+  hasAiKey,
+  hasImageModelReady,
+  suggestedImageModel,
   onAddDishComment,
   onDeleteDishComment,
   onReportDishComment,
@@ -179,6 +221,9 @@ export function DayCard({
   onUpdateDish,
   onDeleteDish,
   onFetchRecipe,
+  onGenerateDishImage,
+  onRemoveDishImage,
+  onQuickApplyImageModel,
 }: DayCardProps) {
   const [regenLoading, setRegenLoading] = useState(false);
   const [regenError, setRegenError] = useState('');
@@ -229,26 +274,50 @@ export function DayCard({
             avoidList={avoidList}
             readOnly={readOnly}
             dishCommentsMap={dishCommentsMap}
+            dishImagesMap={dishImagesMap}
+            hasAiKey={hasAiKey}
+            hasImageModelReady={hasImageModelReady}
+            suggestedImageModel={suggestedImageModel}
             onAddDishComment={onAddDishComment}
             onDeleteDishComment={onDeleteDishComment}
             onReportDishComment={onReportDishComment}
             onAddDish={onAddDish ? (m, d) => onAddDish(day.dayIndex, m, d) : undefined}
-            onReplaceDish={onReplaceDish ? (m, d) => onReplaceDish(day.dayIndex, m, d) : undefined}
+            onReplaceDish={
+              onReplaceDish ? (m, d, reason) => onReplaceDish(day.dayIndex, m, d, reason) : undefined
+            }
             onUpdateDish={onUpdateDish ? (m, d) => onUpdateDish(day.dayIndex, m, d) : undefined}
             onDeleteDish={onDeleteDish ? (m, id) => onDeleteDish(day.dayIndex, m, id) : undefined}
             onFetchRecipe={onFetchRecipe ? (m, d) => onFetchRecipe(day.dayIndex, m, d) : undefined}
+            onGenerateDishImage={onGenerateDishImage}
+            onRemoveDishImage={onRemoveDishImage}
+            onQuickApplyImageModel={onQuickApplyImageModel}
           />
         ))}
       </div>
 
       {day.tip && (
-        <div className="alert alert-success row-wrap" style={{ alignItems: 'flex-start' }}>
-          <Lightbulb size={17} style={{ flexShrink: 0, marginTop: '0.2rem' }} />
-          <div>
-            <strong>今日小建議：</strong>
-            <span>{day.tip}</span>
-          </div>
-        </div>
+        (() => {
+          const tipViolations = checkTipViolations(day.tip, dietType, avoidList);
+          return (
+            <div className="alert alert-success stack-sm">
+              <div className="row-wrap" style={{ alignItems: 'flex-start' }}>
+                <Lightbulb size={17} style={{ flexShrink: 0, marginTop: '0.2rem' }} />
+                <div>
+                  <strong>今日小建議：</strong>
+                  <span>{day.tip}</span>
+                </div>
+              </div>
+              {tipViolations.length > 0 && (
+                <div className="row-wrap" style={{ gap: '0.35rem' }}>
+                  <span className="badge badge-danger">
+                    <AlertTriangle size={12} />
+                    小建議疑含不符飲食詞彙：{tipViolations.map((v) => v.keyword).join('、')}
+                  </span>
+                </div>
+              )}
+            </div>
+          );
+        })()
       )}
     </article>
   );

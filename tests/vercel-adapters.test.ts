@@ -13,7 +13,7 @@ import * as privateLinksDetailApi from '../api/private-links/[id]';
 import * as adminApi from '../api/admin/[action]';
 import * as aiProxyApi from '../api/ai-proxy';
 import * as ogBoardApi from '../api/og-board';
-import { isAllowedExternalAiUrl } from '../netlify/functions/ai-proxy';
+import { isAllowedExternalAiUrl, isAllowedProxyOrigin } from '../netlify/functions/ai-proxy';
 
 describe('Vercel deployment configuration and API adapters', () => {
   it('configures vercel.json rewrites without catching /api/ routes', () => {
@@ -65,10 +65,43 @@ describe('Vercel deployment configuration and API adapters', () => {
         'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
       ),
     ).toBe(true);
-    expect(isAllowedExternalAiUrl('http://generativelanguage.googleapis.com/v1')).toBe(false);
-    expect(isAllowedExternalAiUrl('https://localhost:11434/v1')).toBe(false);
+    expect(
+      isAllowedExternalAiUrl('https://generativelanguage.googleapis.com/v1beta/openai/models'),
+    ).toBe(true);
+    expect(isAllowedExternalAiUrl('https://api.openai.com/v1/images/generations')).toBe(true);
+    expect(
+      isAllowedExternalAiUrl(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image:generateContent',
+      ),
+    ).toBe(true);
+    expect(
+      isAllowedExternalAiUrl('https://example.com/v1beta/models/gemini-3.1-flash-image:generateContent'),
+    ).toBe(false);
+    expect(isAllowedExternalAiUrl('https://example.com/')).toBe(false);
+    expect(isAllowedExternalAiUrl('https://100.64.0.1/v1/chat/completions')).toBe(false);
+    expect(isAllowedExternalAiUrl('http://generativelanguage.googleapis.com/v1/chat/completions')).toBe(false);
+    expect(isAllowedExternalAiUrl('https://localhost:11434/v1/chat/completions')).toBe(false);
     expect(isAllowedExternalAiUrl('https://169.254.169.254/latest/meta-data')).toBe(false);
-    expect(isAllowedExternalAiUrl('https://192.168.1.10/v1')).toBe(false);
+    expect(isAllowedExternalAiUrl('https://192.168.1.10/v1/chat/completions')).toBe(false);
+  });
+
+  it('checks same-origin rules in ai-proxy', () => {
+    const sameOriginReq = new Request('https://veggie-menu.vercel.app/api/ai-proxy', {
+      method: 'POST',
+      headers: { origin: 'https://veggie-menu.vercel.app' },
+    });
+    expect(isAllowedProxyOrigin(sameOriginReq)).toBe(true);
+
+    const crossOriginReq = new Request('https://veggie-menu.vercel.app/api/ai-proxy', {
+      method: 'POST',
+      headers: { origin: 'https://evil.example.com' },
+    });
+    expect(isAllowedProxyOrigin(crossOriginReq)).toBe(false);
+
+    const missingHeadersProdReq = new Request('https://veggie-menu.vercel.app/api/ai-proxy', {
+      method: 'POST',
+    });
+    expect(isAllowedProxyOrigin(missingHeadersProdReq)).toBe(false);
   });
 
   it('extracts client IP from Vercel headers', () => {

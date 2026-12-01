@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   DndContext,
@@ -9,7 +9,6 @@ import {
   useSensors,
   type DragEndEvent,
 } from '@dnd-kit/core';
-import { toPng } from 'html-to-image';
 import {
   CalendarCheck,
   Download,
@@ -21,6 +20,7 @@ import {
   Share2,
   ShoppingBasket,
   Sparkles,
+  Square,
   Trash2,
   Upload,
   X,
@@ -31,25 +31,36 @@ import { MenuSettingsForm, type GenerateMenuRequest } from '../components/MenuSe
 import { ShareToBoardModal } from '../components/ShareToBoardModal';
 import { ShoppingListModal } from '../components/ShoppingListModal';
 import {
+  generateDishIllustration,
   generateDishRecipe,
   generateMenuBatch,
   generateMenuSummary,
+  getSuggestedImageModelForConfig,
   regenerateDish,
 } from '../lib/aiClient';
 import { createPrivateLink } from '../lib/apiClient';
 import { DIET_RULES, MEAL_LABELS } from '../lib/dietRules';
 import {
+  deleteDishImage,
+  deleteDishImages,
+  loadDishImages,
+  saveDishImage,
+} from '../lib/dishImageStore';
+import {
   addDatesToMenu,
   createLocalMenuRecord,
   exportMenuAsJson,
   getActiveMenuId,
+  getLocalTodayIso,
   loadAiConfig,
   loadMenus,
   parseImportedMenuJson,
+  removeShoppingDataForMenu,
+  saveAiConfig,
   saveMenus,
   setActiveMenuId,
 } from '../lib/storage';
-import type { Dish, LocalMenuRecord, MealType, MenuDay } from '../lib/types';
+import type { AiConfig, DietType, Dish, LocalMenuRecord, MealType, MenuDay } from '../lib/types';
 
 interface BatchFailure {
   startDayIndex: number;
@@ -62,11 +73,10 @@ export function HomePage() {
   const [menus, setMenus] = useState<LocalMenuRecord[]>(() => loadMenus());
   const [activeId, setActiveId] = useState<string | null>(() => {
     const saved = getActiveMenuId();
-    const list = loadMenus();
-    if (saved && list.some((m) => m.id === saved)) return saved;
-    return list[0]?.id ?? null;
+    if (saved && menus.some((m) => m.id === saved)) return saved;
+    return menus[0]?.id ?? null;
   });
-  const [showNewForm, setShowNewForm] = useState(() => loadMenus().length === 0);
+  const [showNewForm, setShowNewForm] = useState(() => menus.length === 0);
   const [generating, setGenerating] = useState(false);
   const [progressText, setProgressText] = useState('');
   const [failedBatches, setFailedBatches] = useState<BatchFailure[]>([]);
@@ -86,15 +96,43 @@ export function HomePage() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const menuPrintRef = useRef<HTMLDivElement | null>(null);
-  const aiConfig = loadAiConfig();
+  const generateAbortRef = useRef<AbortController | null>(null);
+  const [aiConfig, setAiConfig] = useState<AiConfig>(() => loadAiConfig());
+  const [dishImages, setDishImages] = useState<Record<string, string>>({});
   const hasAiKey = Boolean(
     aiConfig.apiKey.trim() ||
       aiConfig.baseUrl.includes('localhost') ||
       aiConfig.baseUrl.includes('127.0.0.1'),
   );
+  const hasImageModelReady = Boolean((aiConfig.imageModel ?? '').trim());
+  const suggestedImageModel = useMemo(
+    () => getSuggestedImageModelForConfig(aiConfig),
+    [aiConfig],
+  );
 
   const activeMenu = menus.find((m) => m.id === activeId) ?? null;
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const activeDishIdsKey = useMemo(() => {
+    if (!activeMenu) return '';
+    return activeMenu.data.days
+      .flatMap((d) => d.meals.flatMap((m) => m.dishes.map((dish) => dish.id)))
+      .join(',');
+  }, [activeMenu]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeDishIdsKey) {
+      setDishImages({});
+      return;
+    }
+    const ids = activeDishIdsKey.split(',').filter(Boolean);
+    void loadDishImages(ids).then((loaded) => {
+      if (!cancelled) setDishImages(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDishIdsKey]);
+  const todayIso = getLocalTodayIso();
   const todayDay = activeMenu?.data.days.find((d) => d.date === todayIso) ?? null;
 
   const filteredDays = (() => {
@@ -170,6 +208,10 @@ export function HomePage() {
       return;
     }
 
+    generateAbortRef.current?.abort();
+    const abortController = new AbortController();
+    generateAbortRef.current = abortController;
+
     setErrorMsg('');
     setStatusMsg('');
     setFailedBatches([]);
@@ -199,69 +241,104 @@ export function HomePage() {
 
     const collectedDays = [...record.data.days];
     const failures: BatchFailure[] = [];
+    const previousDishNames: string[] = [];
+    let userAborted = false;
 
-    for (let i = 0; i < batches.length; i++) {
-      const batch = batches[i];
-      setProgressText(
-        `正在生成第 ${i + 1} / ${batches.length} 批（第 ${batch.start}–${batch.start + batch.count - 1} 天）…`,
-      );
-      try {
-        const resultDays = await generateMenuBatch(
-          currentConfig,
-          req.settings,
-          batch.start,
-          batch.count,
-          req.startDate,
-        );
-        for (const generatedDay of resultDays) {
-          const idx = generatedDay.dayIndex - 1;
-          if (idx >= 0 && idx < collectedDays.length) {
-            collectedDays[idx] = generatedDay;
-          }
+    try {
+      for (let i = 0; i < batches.length; i++) {
+        if (abortController.signal.aborted) {
+          userAborted = true;
+          break;
         }
-        setMenus((prev) =>
-          prev.map((m) =>
-            m.id === record.id
-              ? {
-                  ...m,
-                  data: { ...m.data, days: [...collectedDays] },
-                  updatedAt: new Date().toISOString(),
-                }
-              : m,
-          ),
+        const batch = batches[i];
+        setProgressText(
+          `正在生成第 ${i + 1} / ${batches.length} 批（第 ${batch.start}–${batch.start + batch.count - 1} 天）…`,
         );
-      } catch (err) {
-        failures.push({
-          startDayIndex: batch.start,
-          count: batch.count,
-          message: err instanceof Error ? err.message : '未知錯誤',
-        });
+        try {
+          const resultDays = await generateMenuBatch(
+            currentConfig,
+            req.settings,
+            batch.start,
+            batch.count,
+            req.startDate,
+            {
+              signal: abortController.signal,
+              previousDishNames,
+            },
+          );
+          for (const generatedDay of resultDays) {
+            const idx = generatedDay.dayIndex - 1;
+            if (idx >= 0 && idx < collectedDays.length) {
+              collectedDays[idx] = generatedDay;
+            }
+            for (const m of generatedDay.meals) {
+              for (const d of m.dishes) {
+                previousDishNames.push(d.name);
+              }
+            }
+          }
+          setMenus((prev) =>
+            prev.map((m) =>
+              m.id === record.id
+                ? {
+                    ...m,
+                    data: { ...m.data, days: [...collectedDays] },
+                    updatedAt: new Date().toISOString(),
+                  }
+                : m,
+            ),
+          );
+        } catch (err) {
+          if (
+            abortController.signal.aborted ||
+            (err instanceof Error && err.name === 'AbortError')
+          ) {
+            userAborted = true;
+            break;
+          }
+          failures.push({
+            startDayIndex: batch.start,
+            count: batch.count,
+            message: err instanceof Error ? err.message : '未知錯誤',
+          });
+        }
       }
-    }
 
-    setFailedBatches(failures);
+      setFailedBatches(failures);
 
-    if (failures.length === 0) {
-      setProgressText('正在產生整份菜單的飲食總結建議…');
-      try {
-        const summary = await generateMenuSummary(currentConfig, req.settings, collectedDays);
-        setMenus((prev) =>
-          prev.map((m) =>
-            m.id === record.id
-              ? { ...m, data: { ...m.data, summary }, updatedAt: new Date().toISOString() }
-              : m,
-          ),
-        );
-      } catch {
-        // 總結失敗不影響已生成的菜色
+      if (userAborted) {
+        setStatusMsg('已停止生成（已保留已完成的天數）。');
+      } else if (failures.length === 0) {
+        setProgressText('正在產生整份菜單的飲食總結建議…');
+        try {
+          const summary = await generateMenuSummary(currentConfig, req.settings, collectedDays, {
+            signal: abortController.signal,
+          });
+          setMenus((prev) =>
+            prev.map((m) =>
+              m.id === record.id
+                ? { ...m, data: { ...m.data, summary }, updatedAt: new Date().toISOString() }
+                : m,
+            ),
+          );
+        } catch {
+          // 總結失敗或中止不影響已生成的菜色
+        }
+        if (abortController.signal.aborted) {
+          setStatusMsg('已停止生成（已保留已完成的天數）。');
+        } else {
+          setStatusMsg('菜單生成完成！祝您用餐愉快。');
+        }
+      } else {
+        setErrorMsg(`有 ${failures.length} 批生成失敗，您可以針對失敗批次單獨重試。`);
       }
-      setStatusMsg('菜單生成完成！祝您用餐愉快。');
-    } else {
-      setErrorMsg(`有 ${failures.length} 批生成失敗，您可以針對失敗批次單獨重試。`);
+    } finally {
+      if (generateAbortRef.current === abortController) {
+        generateAbortRef.current = null;
+      }
+      setProgressText('');
+      setGenerating(false);
     }
-
-    setProgressText('');
-    setGenerating(false);
   };
 
   const handleRetryBatch = async (failure: BatchFailure) => {
@@ -303,6 +380,8 @@ export function HomePage() {
   const handleRegenerateDay = async (dayIndex: number) => {
     if (!activeMenu) return;
     const currentConfig = loadAiConfig();
+    const oldDay = activeMenu.data.days.find((d) => d.dayIndex === dayIndex);
+    const oldIds = oldDay?.meals.flatMap((m) => m.dishes.map((d) => d.id)) ?? [];
     const days = await generateMenuBatch(
       currentConfig,
       activeMenu.data.settings,
@@ -311,6 +390,14 @@ export function HomePage() {
       activeMenu.startDate,
     );
     if (days[0]) {
+      if (oldIds.length > 0) {
+        void deleteDishImages(oldIds);
+        setDishImages((prev) => {
+          const next = { ...prev };
+          for (const id of oldIds) delete next[id];
+          return next;
+        });
+      }
       updateActiveMenu((rec) => ({
         ...rec,
         data: {
@@ -321,7 +408,12 @@ export function HomePage() {
     }
   };
 
-  const handleReplaceDish = async (dayIndex: number, mealType: MealType, dish: Dish) => {
+  const handleReplaceDish = async (
+    dayIndex: number,
+    mealType: MealType,
+    dish: Dish,
+    reason?: string,
+  ) => {
     if (!activeMenu) return;
     const currentConfig = loadAiConfig();
     const dayObj = activeMenu.data.days.find((d) => d.dayIndex === dayIndex);
@@ -333,7 +425,15 @@ export function HomePage() {
       mealType,
       dish,
       existingNames,
+      reason,
     );
+    void deleteDishImage(dish.id);
+    setDishImages((prev) => {
+      if (!(dish.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[dish.id];
+      return next;
+    });
     updateActiveMenu((rec) => ({
       ...rec,
       data: {
@@ -403,6 +503,13 @@ export function HomePage() {
   };
 
   const handleDeleteDish = (dayIndex: number, mealType: MealType, dishId: string) => {
+    void deleteDishImage(dishId);
+    setDishImages((prev) => {
+      if (!(dishId in prev)) return prev;
+      const next = { ...prev };
+      delete next[dishId];
+      return next;
+    });
     updateActiveMenu((rec) => ({
       ...rec,
       data: {
@@ -428,6 +535,36 @@ export function HomePage() {
     const currentConfig = loadAiConfig();
     const recipe = await generateDishRecipe(currentConfig, activeMenu.data.settings, dish);
     handleUpdateDish(dayIndex, mealType, { ...dish, recipe });
+  };
+
+  const handleGenerateDishImage = async (dish: Dish, dietType: DietType) => {
+    const currentConfig = loadAiConfig();
+    const dataUrl = await generateDishIllustration(currentConfig, dish, dietType);
+    await saveDishImage(dish.id, dataUrl);
+    setDishImages((prev) => ({ ...prev, [dish.id]: dataUrl }));
+  };
+
+  const handleQuickApplyImageModel = async (
+    dish: Dish,
+    dietType: DietType,
+    modelId: string,
+  ) => {
+    const nextConfig: AiConfig = { ...loadAiConfig(), imageModel: modelId };
+    saveAiConfig(nextConfig);
+    setAiConfig(nextConfig);
+    const dataUrl = await generateDishIllustration(nextConfig, dish, dietType);
+    await saveDishImage(dish.id, dataUrl);
+    setDishImages((prev) => ({ ...prev, [dish.id]: dataUrl }));
+  };
+
+  const handleRemoveDishImage = (dishId: string) => {
+    void deleteDishImage(dishId);
+    setDishImages((prev) => {
+      if (!(dishId in prev)) return prev;
+      const next = { ...prev };
+      delete next[dishId];
+      return next;
+    });
   };
 
   const handleDragEnd = (event: DragEndEvent) => {
@@ -520,8 +657,17 @@ export function HomePage() {
 
   const handleExportImage = async () => {
     if (!menuPrintRef.current || !activeMenu) return;
+    if (
+      filteredDays.length > 7 &&
+      !window.confirm(
+        `目前顯示共有 ${filteredDays.length} 天，一次匯出長圖在手機瀏覽器上容易模糊或失敗；建議先用上方「第 1 週」或單日篩選再匯出。\n\n確定仍要匯出全部 ${filteredDays.length} 天嗎？`,
+      )
+    ) {
+      return;
+    }
     setExportingImg(true);
     try {
+      const { toPng } = await import('html-to-image');
       const dataUrl = await toPng(menuPrintRef.current, {
         cacheBust: true,
         backgroundColor: getComputedStyle(document.documentElement)
@@ -542,6 +688,13 @@ export function HomePage() {
   const handleDeleteCurrentMenu = () => {
     if (!activeMenu) return;
     if (!window.confirm(`確定要刪除本機菜單「${activeMenu.title}」嗎？`)) return;
+    const allDishIds = activeMenu.data.days.flatMap((d) =>
+      d.meals.flatMap((m) => m.dishes.map((dish) => dish.id)),
+    );
+    if (allDishIds.length > 0) {
+      void deleteDishImages(allDishIds);
+    }
+    removeShoppingDataForMenu(activeMenu.id);
     const remaining = menus.filter((m) => m.id !== activeMenu.id);
     setMenus(remaining);
     setActiveId(remaining[0]?.id ?? null);
@@ -614,7 +767,18 @@ export function HomePage() {
       )}
 
       {progressText && (
-        <div className="alert alert-success no-print">{progressText}</div>
+        <div className="alert alert-success row-between no-print">
+          <span>{progressText}</span>
+          {generating && (
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              onClick={() => generateAbortRef.current?.abort()}
+            >
+              <Square size={12} /> 停止生成
+            </button>
+          )}
+        </div>
       )}
       {statusMsg && (
         <div className="alert alert-success row-between no-print">
@@ -950,12 +1114,23 @@ export function HomePage() {
                     day={day}
                     dietType={activeMenu.data.settings.dietType}
                     avoidList={activeMenu.data.settings.avoid}
+                    dishImagesMap={dishImages}
+                    hasAiKey={hasAiKey}
+                    hasImageModelReady={hasImageModelReady}
+                    suggestedImageModel={suggestedImageModel}
                     onRegenerateDay={handleRegenerateDay}
                     onAddDish={handleAddDish}
                     onReplaceDish={handleReplaceDish}
                     onUpdateDish={handleUpdateDish}
                     onDeleteDish={handleDeleteDish}
                     onFetchRecipe={handleFetchRecipe}
+                    onGenerateDishImage={(dish) =>
+                      handleGenerateDishImage(dish, activeMenu.data.settings.dietType)
+                    }
+                    onRemoveDishImage={handleRemoveDishImage}
+                    onQuickApplyImageModel={(dish, modelId) =>
+                      handleQuickApplyImageModel(dish, activeMenu.data.settings.dietType, modelId)
+                    }
                   />
                 ))}
               </div>

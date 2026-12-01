@@ -1,8 +1,13 @@
 import type { Context } from '@netlify/functions';
 import { z } from 'zod';
 import { getSupabaseAdmin } from './_lib/supabase.js';
-import { verifyAdminPassword } from './_lib/security.js';
-import { extractLastPathSegment, handleFunctionError, jsonResponse } from './_lib/http.js';
+import { enforceRateLimit, hashIp, verifyAdminPassword } from './_lib/security.js';
+import {
+  extractLastPathSegment,
+  getClientIp,
+  handleFunctionError,
+  jsonResponse,
+} from './_lib/http.js';
 
 const AdminActionSchema = z.object({
   targetType: z.enum(['post', 'comment']),
@@ -10,10 +15,20 @@ const AdminActionSchema = z.object({
   action: z.enum(['unhide', 'hide', 'delete']),
 });
 
-export default async function handler(req: Request, _context: Context): Promise<Response> {
+export default async function handler(req: Request, context: Context): Promise<Response> {
   try {
     if (!process.env.ADMIN_PASSWORD) {
-      return jsonResponse(503, { error: '尚未於 Netlify 環境變數設定 ADMIN_PASSWORD。' });
+      return jsonResponse(503, { error: '尚未於伺服器環境變數設定 ADMIN_PASSWORD。' });
+    }
+
+    if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      const supabaseForLimit = getSupabaseAdmin();
+      await enforceRateLimit(
+        supabaseForLimit,
+        hashIp(getClientIp(req, context)),
+        'admin_auth',
+        30,
+      );
     }
 
     const password = req.headers.get('x-admin-password') || '';
