@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  aggregateDishesToItems,
   buildDailyShoppingList,
   buildWeeklyShoppingList,
+  groupItemsByAisle,
   normalizeIngredientName,
   parseIngredientWithQuantity,
 } from '../shoppingList';
@@ -81,21 +83,31 @@ describe('shoppingList', () => {
     expect(groups[0].weekNumber).toBe(1);
 
     const tofu = groups[0].items.find((i) => i.name === '板豆腐');
-    expect(tofu).toEqual({
+    expect(tofu).toMatchObject({
       name: '板豆腐',
       count: 2,
       quantitySummary: '約 2.5 塊',
+      purchaseSuggestion: '建議買 3 盒',
+      category: 'protein',
+      isPantryStaple: false,
       dishes: ['香菇豆腐湯', '麻婆豆腐'],
     });
 
     const cabbage = groups[0].items.find((i) => i.name === '高麗菜');
     expect(cabbage?.quantitySummary).toBe('約 1.1 kg');
+    expect(cabbage?.purchaseSuggestion).toBe('建議買 1 顆');
+    expect(cabbage?.category).toBe('produce');
 
     const pepper = groups[0].items.find((i) => i.name === '花椒');
     expect(pepper?.quantitySummary).toBe('約 1 份');
+    expect(pepper?.category).toBe('pantry');
+    expect(pepper?.isPantryStaple).toBe(true);
+    expect(pepper?.purchaseSuggestion).toBe('先確認家裡庫存，缺再買');
 
     const soyMilk = groups[1].items.find((i) => i.name === '無糖豆漿');
     expect(soyMilk?.quantitySummary).toBe('約 1.2 L');
+    expect(soyMilk?.purchaseSuggestion).toBe('建議買 1 瓶家庭號（或 1L 裝 2 瓶）');
+    expect(soyMilk?.category).toBe('protein');
   });
 
   it('builds daily shopping list grouped by dayIndex with date label', () => {
@@ -132,12 +144,114 @@ describe('shoppingList', () => {
     expect(daily).toHaveLength(2);
     expect(daily[0].dayIndex).toBe(1);
     expect(daily[0].label).toBe('第 1 天（2026-12-01）');
-    expect(daily[0].items[0]).toEqual({
+    expect(daily[0].items[0]).toMatchObject({
       name: '高麗菜',
       count: 2,
       quantitySummary: '約 250 g',
+      purchaseSuggestion: '建議買 半顆',
+      category: 'produce',
       dishes: ['燙青菜', '味噌湯'],
     });
     expect(daily[1].label).toBe('第 2 天（2026-12-02）');
+  });
+
+  it('suggests retail package sizes with border hints and groups items by supermarket aisle', () => {
+    const days: MenuDay[] = [
+      {
+        dayIndex: 1,
+        meals: [
+          {
+            type: 'breakfast',
+            dishes: [
+              {
+                id: 'b1',
+                name: '燕麥鮮奶與水煮蛋',
+                desc: '',
+                ingredients: ['鮮奶 1100ml', '雞蛋 6顆', '燕麥片 150g'],
+              },
+            ],
+          },
+          {
+            type: 'lunch',
+            dishes: [
+              {
+                id: 'l1',
+                name: '金針菇炒青江菜',
+                desc: '',
+                ingredients: ['金針菇 150g', '青江菜 350g', '油菜 200g', '高麗菜 450g', '醬油 3大匙'],
+              },
+            ],
+          },
+          {
+            type: 'dinner',
+            dishes: [
+              {
+                id: 'd1',
+                name: '歐姆蛋配豆腐',
+                desc: '',
+                ingredients: ['雞蛋 5顆', '板豆腐 2.5塊'],
+              },
+            ],
+          },
+        ],
+        tip: '',
+      },
+    ];
+
+    const items = aggregateDishesToItems(days);
+
+    const milk = items.find((i) => i.name === '鮮奶');
+    expect(milk?.category).toBe('protein');
+    expect(milk?.purchaseSuggestion).toBe('建議買 1 瓶家庭號（或 1L 裝 2 瓶）');
+    expect(milk?.purchaseHint).toContain('100 ml');
+
+    const eggs = items.find((i) => i.name === '雞蛋');
+    expect(eggs?.quantitySummary).toBe('約 11 顆');
+    expect(eggs?.category).toBe('protein');
+    expect(eggs?.purchaseSuggestion).toBe('建議買 2 盒（或 1 盒 10 顆裝＋散買）');
+    expect(eggs?.purchaseHint).toContain('1 顆');
+
+    const smallEggs = aggregateDishesToItems([
+      {
+        dayIndex: 1,
+        meals: [{ type: 'breakfast', dishes: [{ id: 'se', name: '蒸蛋', desc: '', ingredients: ['雞蛋 6顆'] }] }],
+        tip: '',
+      },
+    ])[0];
+    expect(smallEggs.purchaseSuggestion).toBe('建議買 1 盒（6–10 顆裝）');
+
+    const tofu = items.find((i) => i.name === '板豆腐');
+    expect(tofu?.category).toBe('protein');
+    expect(tofu?.purchaseSuggestion).toBe('建議買 3 盒');
+
+    const cabbage = items.find((i) => i.name === '高麗菜');
+    expect(cabbage?.category).toBe('produce');
+    expect(cabbage?.purchaseSuggestion).toBe('建議買 半顆');
+
+    const bokChoy = items.find((i) => i.name === '青江菜');
+    expect(bokChoy?.category).toBe('produce');
+    expect(bokChoy?.purchaseSuggestion).toBe('建議買 2 把／袋（約 250g/袋）');
+
+    const yuChoy = items.find((i) => i.name === '油菜');
+    expect(yuChoy?.category).toBe('produce');
+    expect(yuChoy?.isPantryStaple).toBe(false);
+
+    const enoki = items.find((i) => i.name === '金針菇');
+    expect(enoki?.category).toBe('mushroom');
+    expect(enoki?.purchaseSuggestion).toBe('建議買 1 包／盒（約 200g/包）');
+
+    const soySauce = items.find((i) => i.name === '醬油');
+    expect(soySauce?.category).toBe('pantry');
+    expect(soySauce?.isPantryStaple).toBe(true);
+    expect(soySauce?.purchaseSuggestion).toBe('先確認家裡庫存，缺再買');
+
+    const aisleGroups = groupItemsByAisle(items);
+    expect(aisleGroups.map((g) => g.meta.id)).toEqual([
+      'produce',
+      'mushroom',
+      'protein',
+      'grain',
+      'pantry',
+    ]);
   });
 });

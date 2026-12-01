@@ -676,6 +676,41 @@ textarea {
   flex-shrink: 0;
 }
 
+.badge-buy {
+  background: var(--primary-soft);
+  color: var(--primary);
+  border: 1px solid color-mix(in srgb, var(--primary) 28%, transparent);
+}
+
+.shopping-aisle-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--primary);
+  padding-top: 0.25rem;
+  border-bottom: 1px dashed var(--border);
+  padding-bottom: 0.2rem;
+}
+
+.shopping-hint {
+  font-size: 0.76rem;
+  color: var(--warn);
+}
+
+.shopping-pantry-details {
+  margin-top: 0.35rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border);
+  background: var(--bg-elevated);
+}
+
+.shopping-pantry-details > summary {
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 @media (max-width: 600px) {
   .shopping-summary-grid {
     grid-template-columns: 1fr;

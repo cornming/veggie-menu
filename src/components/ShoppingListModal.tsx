@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, ShoppingBasket, X } from 'lucide-react';
-import { buildDailyShoppingList, buildWeeklyShoppingList } from '../lib/shoppingList';
+import {
+  buildDailyShoppingList,
+  buildWeeklyShoppingList,
+  groupItemsByAisle,
+  type ShoppingItem,
+} from '../lib/shoppingList';
 import {
   loadShoppingChecked,
   loadShoppingPrices,
@@ -28,6 +33,12 @@ function formatMoney(n: number): string {
   return rounded.toLocaleString('zh-TW');
 }
 
+function shouldShowRecipeTotal(item: ShoppingItem): boolean {
+  const normSuggestion = item.purchaseSuggestion.replace(/^建議買\s*/, '').trim();
+  const normSummary = item.quantitySummary.replace(/^約\s*/, '').trim();
+  return normSuggestion !== normSummary;
+}
+
 export function ShoppingListModal({
   menuId,
   days,
@@ -41,6 +52,7 @@ export function ShoppingListModal({
   const [viewMode, setViewMode] = useState<'week' | 'day'>(initialViewMode);
   const [selectedDay, setSelectedDay] = useState<'all' | number>(initialDay);
   const [hideChecked, setHideChecked] = useState(false);
+  const [groupByAisle, setGroupByAisle] = useState(true);
 
   const [checked, setChecked] = useState<Record<string, boolean>>(() =>
     loadShoppingChecked(menuId),
@@ -80,6 +92,9 @@ export function ShoppingListModal({
   const summary = useMemo(() => {
     let totalItems = 0;
     let checkedItems = 0;
+    let freshTotal = 0;
+    let freshChecked = 0;
+    let pantryCount = 0;
     let checkedTotal = 0;
     let allPricedTotal = 0;
 
@@ -89,13 +104,28 @@ export function ShoppingListModal({
         totalItems += 1;
         const price = parsePrice(prices[key]);
         allPricedTotal += price;
-        if (checked[key]) {
+        const isDone = Boolean(checked[key]);
+        if (item.isPantryStaple) {
+          pantryCount += 1;
+        } else {
+          freshTotal += 1;
+          if (isDone) freshChecked += 1;
+        }
+        if (isDone) {
           checkedItems += 1;
           checkedTotal += price;
         }
       }
     }
-    return { totalItems, checkedItems, checkedTotal, allPricedTotal };
+    return {
+      totalItems,
+      checkedItems,
+      freshTotal,
+      freshChecked,
+      pantryCount,
+      checkedTotal,
+      allPricedTotal,
+    };
   }, [visibleGroups, checked, prices]);
 
   const toggleItem = (key: string) => {
@@ -127,21 +157,95 @@ export function ShoppingListModal({
     });
   };
 
+  const formatCopyLine = (groupKey: string, item: ShoppingItem): string => {
+    const key = `${groupKey}:${item.name}`;
+    const mark = checked[key] ? '[x]' : '[ ]';
+    const price = parsePrice(prices[key]);
+    const pricePart = price > 0 ? ` — NT$ ${formatMoney(price)}` : '';
+    const recipePart = shouldShowRecipeTotal(item)
+      ? `（菜單用量：${item.quantitySummary}）`
+      : '';
+    return `${mark} ${item.name} — ${item.purchaseSuggestion}${recipePart}${pricePart}`;
+  };
+
   const handleCopyAll = async () => {
     const lines = visibleGroups.map((group) => {
-      const itemLines = group.items.map((item) => {
-        const key = `${group.groupKey}:${item.name}`;
-        const mark = checked[key] ? '[x]' : '[ ]';
-        const price = parsePrice(prices[key]);
-        const pricePart = price > 0 ? ` — NT$ ${formatMoney(price)}` : '';
-        return `${mark} ${item.name}（${item.quantitySummary}）${pricePart}`;
-      });
-      return `【${group.title}】\n${itemLines.join('\n')}`;
+      const freshItems = group.items.filter((item) => !item.isPantryStaple);
+      const pantryItems = group.items.filter((item) => item.isPantryStaple);
+      const sections: string[] = [];
+
+      if (groupByAisle) {
+        for (const aisle of groupItemsByAisle(freshItems)) {
+          const itemLines = aisle.items.map((item) => formatCopyLine(group.groupKey, item));
+          sections.push(`[${aisle.meta.label}]\n${itemLines.join('\n')}`);
+        }
+      } else if (freshItems.length > 0) {
+        sections.push(freshItems.map((item) => formatCopyLine(group.groupKey, item)).join('\n'));
+      }
+
+      if (pantryItems.length > 0) {
+        const pantryLines = pantryItems.map((item) => formatCopyLine(group.groupKey, item));
+        sections.push(`【常備調味（家裡先確認）】\n${pantryLines.join('\n')}`);
+      }
+
+      return `【${group.title}】\n${sections.join('\n\n')}`;
     });
-    const footer = `\n\n已勾選：${summary.checkedItems}/${summary.totalItems} 項｜已勾選小計：NT$ ${formatMoney(summary.checkedTotal)}｜已填總計：NT$ ${formatMoney(summary.allPricedTotal)}`;
+    const pantryFooter = summary.pantryCount > 0 ? `（另含 ${summary.pantryCount} 項常備調味）` : '';
+    const footer = `\n\n生鮮已勾選：${summary.freshChecked}/${summary.freshTotal} 項${pantryFooter}｜已勾選小計：NT$ ${formatMoney(summary.checkedTotal)}｜已填總計：NT$ ${formatMoney(summary.allPricedTotal)}`;
     await navigator.clipboard.writeText(`${lines.join('\n\n')}${footer}`);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const renderShoppingRow = (groupKey: string, item: ShoppingItem) => {
+    const key = `${groupKey}:${item.name}`;
+    const isDone = Boolean(checked[key]);
+    const showRecipeTotal = shouldShowRecipeTotal(item);
+    return (
+      <div
+        key={key}
+        className={`shopping-row ${isDone ? 'checked' : ''}`}
+      >
+        <label className="shopping-row-main">
+          <input
+            type="checkbox"
+            checked={isDone}
+            onChange={() => toggleItem(key)}
+            style={{ width: '18px', height: '18px', flexShrink: 0 }}
+          />
+          <div className="stack-sm" style={{ gap: '0.18rem' }}>
+            <div className="row-wrap" style={{ gap: '0.4rem' }}>
+              <span className="shopping-item-name">{item.name}</span>
+              <span className="badge badge-buy">{item.purchaseSuggestion}</span>
+            </div>
+            <span className="help-text" style={{ fontSize: '0.78rem' }}>
+              {showRecipeTotal ? `菜單用量：${item.quantitySummary}｜` : ''}
+              用於：{item.dishes.slice(0, 3).join('、')}
+              {item.dishes.length > 3 ? ` 等 ${item.dishes.length} 道` : ''}
+            </span>
+            {item.purchaseHint && (
+              <span className="shopping-hint">小提醒：{item.purchaseHint}</span>
+            )}
+          </div>
+        </label>
+
+        <div className="shopping-price-box">
+          <span className="help-text">NT$</span>
+          <input
+            type="number"
+            min="0"
+            step="any"
+            inputMode="decimal"
+            className="input"
+            style={{ width: '92px', padding: '0.32rem 0.5rem', textAlign: 'right' }}
+            placeholder="價格"
+            aria-label={`${item.name} 價格`}
+            value={prices[key] ?? ''}
+            onChange={(e) => handlePriceChange(key, e.target.value)}
+          />
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -186,6 +290,14 @@ export function ShoppingListModal({
             </div>
 
             <div className="row-wrap">
+              <button
+                type="button"
+                className={`pill ${groupByAisle ? 'selected' : ''}`}
+                style={{ padding: '0.32rem 0.72rem', fontSize: '0.84rem' }}
+                onClick={() => setGroupByAisle((v) => !v)}
+              >
+                依賣場分區
+              </button>
               <button
                 type="button"
                 className={`pill ${hideChecked ? 'selected' : ''}`}
@@ -234,8 +346,13 @@ export function ShoppingListModal({
           <div className="card-soft">
             <div className="help-text">採買進度</div>
             <strong style={{ fontSize: '1.08rem' }}>
-              已勾選 {summary.checkedItems} / {summary.totalItems} 項
+              生鮮 {summary.freshChecked} / {summary.freshTotal} 項
             </strong>
+            {summary.pantryCount > 0 && (
+              <div className="help-text" style={{ fontSize: '0.76rem' }}>
+                另含 {summary.pantryCount} 項常備調味確認
+              </div>
+            )}
           </div>
           <div className="card-soft">
             <div className="help-text">已勾選結帳小計</div>
@@ -267,6 +384,8 @@ export function ShoppingListModal({
               const displayedItems = hideChecked
                 ? group.items.filter((item) => !checked[`${group.groupKey}:${item.name}`])
                 : group.items;
+              const freshItems = displayedItems.filter((item) => !item.isPantryStaple);
+              const pantryItems = displayedItems.filter((item) => item.isPantryStaple);
 
               return (
                 <div key={group.groupKey} className="card-soft stack-sm">
@@ -287,51 +406,32 @@ export function ShoppingListModal({
                     </span>
                   ) : (
                     <div className="stack-sm">
-                      {displayedItems.map((item) => {
-                        const key = `${group.groupKey}:${item.name}`;
-                        const isDone = Boolean(checked[key]);
-                        return (
-                          <div
-                            key={key}
-                            className={`shopping-row ${isDone ? 'checked' : ''}`}
-                          >
-                            <label className="shopping-row-main">
-                              <input
-                                type="checkbox"
-                                checked={isDone}
-                                onChange={() => toggleItem(key)}
-                                style={{ width: '18px', height: '18px', flexShrink: 0 }}
-                              />
-                              <div className="stack-sm" style={{ gap: '0.15rem' }}>
-                                <div className="row-wrap" style={{ gap: '0.4rem' }}>
-                                  <span className="shopping-item-name">{item.name}</span>
-                                  <span className="badge">{item.quantitySummary}</span>
-                                </div>
-                                <span className="help-text" style={{ fontSize: '0.78rem' }}>
-                                  用於：{item.dishes.slice(0, 3).join('、')}
-                                  {item.dishes.length > 3 ? ` 等 ${item.dishes.length} 道` : ''}
-                                </span>
-                              </div>
-                            </label>
-
-                            <div className="shopping-price-box">
-                              <span className="help-text">NT$</span>
-                              <input
-                                type="number"
-                                min="0"
-                                step="any"
-                                inputMode="decimal"
-                                className="input"
-                                style={{ width: '92px', padding: '0.32rem 0.5rem', textAlign: 'right' }}
-                                placeholder="價格"
-                                aria-label={`${item.name} 價格`}
-                                value={prices[key] ?? ''}
-                                onChange={(e) => handlePriceChange(key, e.target.value)}
-                              />
+                      {freshItems.length > 0 &&
+                        (groupByAisle ? (
+                          groupItemsByAisle(freshItems).map((aisle) => (
+                            <div key={aisle.meta.id} className="stack-sm">
+                              <div className="shopping-aisle-title">{aisle.meta.label}</div>
+                              {aisle.items.map((item) =>
+                                renderShoppingRow(group.groupKey, item),
+                              )}
                             </div>
+                          ))
+                        ) : (
+                          freshItems.map((item) => renderShoppingRow(group.groupKey, item))
+                        ))}
+
+                      {pantryItems.length > 0 && (
+                        <details className="shopping-pantry-details">
+                          <summary>
+                            常備調味／乾貨確認（{pantryItems.length} 項）— 先看家裡有沒有，缺再買
+                          </summary>
+                          <div className="stack-sm" style={{ marginTop: '0.5rem' }}>
+                            {pantryItems.map((item) =>
+                              renderShoppingRow(group.groupKey, item),
+                            )}
                           </div>
-                        );
-                      })}
+                        </details>
+                      )}
                     </div>
                   )}
                 </div>
