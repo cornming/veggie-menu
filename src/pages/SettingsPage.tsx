@@ -7,7 +7,12 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
-import { AI_PRESETS, fetchAvailableModels, testAiConnection } from '../lib/aiClient';
+import {
+  AI_PRESETS,
+  fetchAvailableModels,
+  groupModelOptions,
+  testAiConnection,
+} from '../lib/aiClient';
 import { loadAiConfig, saveAiConfig } from '../lib/storage';
 import type { AiConfig } from '../lib/types';
 
@@ -43,6 +48,15 @@ export function SettingsPage() {
     }
     return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
   }, [fetchedModels, activePreset, config.model]);
+
+  const groupedModels = useMemo(
+    () =>
+      groupModelOptions(
+        modelOptions,
+        activePreset ? [activePreset.suggestedModel] : [],
+      ),
+    [modelOptions, activePreset],
+  );
 
   const handleSelectPreset = (presetId: string) => {
     const preset = AI_PRESETS.find((p) => p.id === presetId);
@@ -212,12 +226,18 @@ export function SettingsPage() {
                   }
                 }}
               >
-                {modelOptions.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
+                {groupedModels.map((group) => (
+                  <optgroup key={group.label} label={group.label}>
+                    {group.models.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
-                <option value={CUSTOM_MODEL_VALUE}>自行輸入其他模型名稱…</option>
+                <optgroup label="自訂">
+                  <option value={CUSTOM_MODEL_VALUE}>自行輸入其他模型名稱…</option>
+                </optgroup>
               </select>
               {customModelMode && (
                 <input

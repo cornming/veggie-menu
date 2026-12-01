@@ -25,6 +25,11 @@ export interface AiPresetModel {
   label: string;
 }
 
+export interface AiModelGroup {
+  label: string;
+  models: AiPresetModel[];
+}
+
 export interface AiPreset {
   id: string;
   label: string;
@@ -42,6 +47,9 @@ export const AI_PRESETS: AiPreset[] = [
     suggestedModel: 'gemini-4-hydrogen',
     models: [
       { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen（推薦・快速支援圖片）' },
+      { id: 'gemini-4-neon', label: 'gemini-4-neon（高階快速）' },
+      { id: 'gemini-4-carbon', label: 'gemini-4-carbon（旗艦推理）' },
+      { id: 'gemini-4-argon', label: 'gemini-4-argon（深度推理）' },
       { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash（輕量快速）' },
     ],
     note: '可於 Google AI Studio 申請 API Key，支援瀏覽器直連；亦可點「讀取可用模型」載入最新清單。',
@@ -383,6 +391,71 @@ export async function fetchAvailableModels(config: AiConfig): Promise<string[]> 
     };
     const diff = rank(a) - rank(b);
     return diff !== 0 ? diff : a.localeCompare(b);
+  });
+}
+
+const MODEL_GROUP_ORDER = [
+  '推薦模型',
+  'Gemini 4 系列',
+  'Gemini 3 系列',
+  'Gemini 其他系列',
+  'Gemma 系列',
+  'OpenAI / GPT 系列',
+  'Claude 系列',
+  '開源模型（Llama / Qwen 等）',
+  '其他模型',
+] as const;
+
+function classifyModelGroup(id: string, recommendedSet: Set<string>): string {
+  if (recommendedSet.has(id)) return '推薦模型';
+  const lower = id.toLowerCase();
+  const slashIdx = lower.indexOf('/');
+  const bare = slashIdx >= 0 ? lower.slice(slashIdx + 1) : lower;
+
+  if (bare.startsWith('gemini-4')) return 'Gemini 4 系列';
+  if (bare.startsWith('gemini-3')) return 'Gemini 3 系列';
+  if (bare.startsWith('gemini-')) return 'Gemini 其他系列';
+  if (bare.startsWith('gemma')) return 'Gemma 系列';
+  if (lower.startsWith('openai/') || /^(gpt-|o1|o3|o4|chatgpt)/i.test(bare)) {
+    return 'OpenAI / GPT 系列';
+  }
+  if (lower.startsWith('anthropic/') || bare.startsWith('claude')) {
+    return 'Claude 系列';
+  }
+  if (
+    lower.startsWith('meta-llama/') ||
+    lower.startsWith('qwen/') ||
+    lower.startsWith('deepseek/') ||
+    /^(llama|qwen|deepseek|mistral|phi)/i.test(bare)
+  ) {
+    return '開源模型（Llama / Qwen 等）';
+  }
+  return '其他模型';
+}
+
+export function groupModelOptions(
+  options: AiPresetModel[],
+  recommendedIds: string[] = [],
+): AiModelGroup[] {
+  const recommendedSet = new Set(recommendedIds);
+  const seen = new Set<string>();
+  const buckets = new Map<string, AiPresetModel[]>();
+
+  for (const opt of options) {
+    if (seen.has(opt.id)) continue;
+    seen.add(opt.id);
+    const groupLabel = classifyModelGroup(opt.id, recommendedSet);
+    const list = buckets.get(groupLabel);
+    if (list) {
+      list.push(opt);
+    } else {
+      buckets.set(groupLabel, [opt]);
+    }
+  }
+
+  return MODEL_GROUP_ORDER.flatMap((label) => {
+    const models = buckets.get(label);
+    return models && models.length > 0 ? [{ label, models }] : [];
   });
 }
 
