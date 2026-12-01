@@ -61,7 +61,7 @@ export function SettingsPage() {
         <div className="alert alert-success row-wrap">
           <ShieldCheck size={18} style={{ flexShrink: 0 }} />
           <span>
-            您的 API Key <strong>只會儲存在您自己的瀏覽器（localStorage）</strong>，並由瀏覽器直接呼叫 AI 服務，不會上傳或經過我們的伺服器。即使沒有 Key，仍可瀏覽佈告欄、套用別人菜單、手動編輯與產生採買清單。
+            您的 API Key <strong>只會儲存在您自己的瀏覽器（localStorage）</strong>。呼叫 AI 時優先由瀏覽器直連，若遇到跨網域（CORS）阻擋會自動改走無狀態中繼端點（`/api/ai-proxy`）即時轉發且絕不記錄金鑰。即使沒有 Key，仍可瀏覽佈告欄、套用別人菜單、手動編輯與產生採買清單。
           </span>
         </div>
 

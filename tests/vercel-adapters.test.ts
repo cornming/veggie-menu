@@ -11,7 +11,9 @@ import * as reportApi from '../api/report';
 import * as privateLinksIndexApi from '../api/private-links/index';
 import * as privateLinksDetailApi from '../api/private-links/[id]';
 import * as adminApi from '../api/admin/[action]';
+import * as aiProxyApi from '../api/ai-proxy';
 import * as ogBoardApi from '../api/og-board';
+import { isAllowedExternalAiUrl } from '../netlify/functions/ai-proxy';
 
 describe('Vercel deployment configuration and API adapters', () => {
   it('configures vercel.json rewrites without catching /api/ routes', () => {
@@ -54,6 +56,19 @@ describe('Vercel deployment configuration and API adapters', () => {
     expect(typeof adminApi.POST).toBe('function');
 
     expect(typeof ogBoardApi.GET).toBe('function');
+    expect(typeof aiProxyApi.POST).toBe('function');
+  });
+
+  it('validates external HTTPS URLs in ai-proxy SSRF guard', () => {
+    expect(
+      isAllowedExternalAiUrl(
+        'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+      ),
+    ).toBe(true);
+    expect(isAllowedExternalAiUrl('http://generativelanguage.googleapis.com/v1')).toBe(false);
+    expect(isAllowedExternalAiUrl('https://localhost:11434/v1')).toBe(false);
+    expect(isAllowedExternalAiUrl('https://169.254.169.254/latest/meta-data')).toBe(false);
+    expect(isAllowedExternalAiUrl('https://192.168.1.10/v1')).toBe(false);
   });
 
   it('extracts client IP from Vercel headers', () => {

@@ -86,6 +86,19 @@ function normalizeBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, '');
 }
 
+export function resolveChatEndpoint(rawBaseUrl: string): string {
+  const baseUrl = normalizeBaseUrl(rawBaseUrl);
+  if (!baseUrl) return '';
+  if (baseUrl.includes('/chat/completions')) return baseUrl;
+  if (
+    baseUrl === 'https://generativelanguage.googleapis.com' ||
+    baseUrl === 'https://generativelanguage.googleapis.com/v1beta'
+  ) {
+    return 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+  }
+  return `${baseUrl}/chat/completions`;
+}
+
 function extractJsonText(raw: string): string {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -124,14 +137,13 @@ export async function callChatCompletion(
     throw new Error('請先至「AI 設定」填入 API Key（本機 Ollama 除外）。');
   }
 
-  const endpoint = baseUrl.includes('/chat/completions')
-    ? baseUrl
-    : `${baseUrl}/chat/completions`;
+  const endpoint = resolveChatEndpoint(baseUrl);
+  const useAzureHeader = baseUrl.includes('.azure.com');
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
   if (config.apiKey.trim()) {
-    if (baseUrl.includes('.azure.com')) {
+    if (useAzureHeader) {
       headers['api-key'] = config.apiKey.trim();
     } else {
       headers.Authorization = `Bearer ${config.apiKey.trim()}`;
@@ -153,10 +165,28 @@ export async function callChatCompletion(
         headers,
         body: JSON.stringify(payload),
       });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+    } catch (directErr) {
+      // 若瀏覽器直連遭 CORS 阻擋且目標為公開 HTTPS，自動透過無狀態 /api/ai-proxy 備援轉發（不儲存金鑰）
+      if (!isLocal && endpoint.startsWith('https://')) {
+        try {
+          return await fetch('/api/ai-proxy', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              endpoint,
+              apiKey: config.apiKey.trim(),
+              useAzureHeader,
+              payload,
+            }),
+          });
+        } catch (proxyErr) {
+          const msg = proxyErr instanceof Error ? proxyErr.message : String(proxyErr);
+          throw new Error(`無法連線至 AI 服務與中繼轉發端點：${msg}`);
+        }
+      }
+      const msg = directErr instanceof Error ? directErr.message : String(directErr);
       throw new Error(
-        `無法連線至 AI 服務（可能被瀏覽器 CORS 阻擋或網路離線）：${msg}。建議改用支援瀏覽器直連的 Gemini / OpenRouter，或為本機 Ollama 設定 OLLAMA_ORIGINS=*。`,
+        `無法連線至本機 AI 服務（${msg}）。若使用本機 Ollama，請確認服務已啟動並設定 OLLAMA_ORIGINS=*。`,
       );
     }
   };
@@ -168,7 +198,10 @@ export async function callChatCompletion(
   }
 
   if (res.status === 401 || res.status === 403) {
-    throw new Error('API Key 驗證失敗（401/403），請檢查 Key 是否正確、未過期或仍有權限。');
+    const errText = await res.text().catch(() => '');
+    throw new Error(
+      `API Key 驗證失敗（HTTP ${res.status}），請檢查 Key 是否正確、未設定網域限制或仍有權限。${errText ? `（${errText.slice(0, 120)}）` : ''}`,
+    );
   }
   if (res.status === 429) {
     throw new Error('已達 AI 服務頻率或額度上限（429），請稍候再試或更換模型／API Key。');
