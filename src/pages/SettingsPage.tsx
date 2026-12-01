@@ -1,14 +1,48 @@
-import { useState } from 'react';
-import { CheckCircle2, ExternalLink, KeyRound, PlugZap, ShieldCheck } from 'lucide-react';
-import { AI_PRESETS, testAiConnection } from '../lib/aiClient';
+import { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  ExternalLink,
+  KeyRound,
+  PlugZap,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
+import { AI_PRESETS, fetchAvailableModels, testAiConnection } from '../lib/aiClient';
 import { loadAiConfig, saveAiConfig } from '../lib/storage';
 import type { AiConfig } from '../lib/types';
+
+const CUSTOM_MODEL_VALUE = '__custom__';
 
 export function SettingsPage() {
   const [config, setConfig] = useState<AiConfig>(() => loadAiConfig());
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [modelsNotice, setModelsNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [customModelMode, setCustomModelMode] = useState(false);
+
+  const activePreset = AI_PRESETS.find((p) => p.id === config.presetId);
+
+  const modelOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const id of fetchedModels) {
+      map.set(id, id);
+    }
+    if (activePreset) {
+      for (const m of activePreset.models) {
+        if (!map.has(m.id)) {
+          map.set(m.id, m.label);
+        }
+      }
+    }
+    const current = config.model.trim();
+    if (current && !map.has(current)) {
+      map.set(current, `${current}（目前設定）`);
+    }
+    return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
+  }, [fetchedModels, activePreset, config.model]);
 
   const handleSelectPreset = (presetId: string) => {
     const preset = AI_PRESETS.find((p) => p.id === presetId);
@@ -21,7 +55,39 @@ export function SettingsPage() {
     };
     setConfig(next);
     saveAiConfig(next);
+    setFetchedModels([]);
+    setModelsNotice(null);
+    setCustomModelMode(false);
     setTestResult(null);
+  };
+
+  const handleLoadModels = async () => {
+    setLoadingModels(true);
+    setModelsNotice(null);
+    try {
+      const list = await fetchAvailableModels(config);
+      setFetchedModels(list);
+      setCustomModelMode(false);
+      if (!list.includes(config.model.trim())) {
+        const preferred = list.includes('gemini-4-hydrogen') ? 'gemini-4-hydrogen' : list[0];
+        if (preferred) {
+          const next = { ...config, model: preferred };
+          setConfig(next);
+          saveAiConfig(next);
+        }
+      }
+      setModelsNotice({
+        ok: true,
+        text: `已載入 ${list.length} 個可用模型，請從下拉選單選擇。`,
+      });
+    } catch (err) {
+      setModelsNotice({
+        ok: false,
+        text: err instanceof Error ? err.message : '讀取可用模型失敗',
+      });
+    } finally {
+      setLoadingModels(false);
+    }
   };
 
   const handleSave = (e: React.FormEvent) => {
@@ -47,8 +113,6 @@ export function SettingsPage() {
       setTesting(false);
     }
   };
-
-  const activePreset = AI_PRESETS.find((p) => p.id === config.presetId);
 
   return (
     <div className="stack-lg">
@@ -93,7 +157,11 @@ export function SettingsPage() {
               id="ai-base-url"
               className="input"
               value={config.baseUrl}
-              onChange={(e) => setConfig({ ...config, baseUrl: e.target.value })}
+              onChange={(e) => {
+                setConfig({ ...config, baseUrl: e.target.value });
+                setFetchedModels([]);
+                setModelsNotice(null);
+              }}
               placeholder="https://generativelanguage.googleapis.com/v1beta/openai"
             />
           </div>
@@ -112,14 +180,66 @@ export function SettingsPage() {
             </div>
 
             <div>
-              <label className="label" htmlFor="ai-model">模型名稱（可自行修改）</label>
-              <input
+              <div
+                className="row-wrap"
+                style={{ justifyContent: 'space-between', marginBottom: '0.35rem' }}
+              >
+                <label className="label" htmlFor="ai-model" style={{ marginBottom: 0 }}>
+                  模型
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={loadingModels}
+                  onClick={handleLoadModels}
+                >
+                  <RefreshCw size={13} /> {loadingModels ? '讀取中…' : '讀取可用模型'}
+                </button>
+              </div>
+              <select
                 id="ai-model"
-                className="input"
-                value={config.model}
-                onChange={(e) => setConfig({ ...config, model: e.target.value })}
-                placeholder="例如：gemini-2.5-flash"
-              />
+                className="select"
+                value={customModelMode ? CUSTOM_MODEL_VALUE : config.model}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === CUSTOM_MODEL_VALUE) {
+                    setCustomModelMode(true);
+                  } else {
+                    setCustomModelMode(false);
+                    const next = { ...config, model: val };
+                    setConfig(next);
+                    setTestResult(null);
+                  }
+                }}
+              >
+                {modelOptions.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+                <option value={CUSTOM_MODEL_VALUE}>自行輸入其他模型名稱…</option>
+              </select>
+              {customModelMode && (
+                <input
+                  className="input"
+                  style={{ marginTop: '0.45rem' }}
+                  aria-label="自訂模型名稱"
+                  value={config.model}
+                  onChange={(e) => setConfig({ ...config, model: e.target.value })}
+                  placeholder="例如：gemini-4-hydrogen"
+                />
+              )}
+              {modelsNotice && (
+                <p
+                  className="help-text"
+                  style={{
+                    margin: '0.35rem 0 0',
+                    color: modelsNotice.ok ? 'var(--primary)' : 'var(--danger)',
+                  }}
+                >
+                  {modelsNotice.text}
+                </p>
+              )}
             </div>
           </div>
 

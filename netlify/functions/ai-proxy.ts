@@ -4,9 +4,10 @@ import { jsonResponse } from './_lib/http.js';
 
 const ProxyRequestSchema = z.object({
   endpoint: z.string().url(),
+  method: z.enum(['GET', 'POST']).optional(),
   apiKey: z.string().max(500).optional(),
   useAzureHeader: z.boolean().optional(),
-  payload: z.record(z.unknown()),
+  payload: z.record(z.unknown()).optional(),
 });
 
 export function isAllowedExternalAiUrl(rawUrl: string): boolean {
@@ -66,14 +67,15 @@ export default async function handler(req: Request, _context: Context): Promise<
     return jsonResponse(400, { error: 'AI 轉發請求參數不正確' });
   }
 
-  const { endpoint, apiKey, useAzureHeader, payload } = parsed.data;
+  const { endpoint, method = 'POST', apiKey, useAzureHeader, payload } = parsed.data;
   if (!isAllowedExternalAiUrl(endpoint)) {
     return jsonResponse(400, { error: '僅支援轉發至安全的公開 HTTPS AI 端點' });
   }
 
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
+  const headers: Record<string, string> = {};
+  if (method === 'POST') {
+    headers['Content-Type'] = 'application/json';
+  }
   if (apiKey?.trim()) {
     if (useAzureHeader) {
       headers['api-key'] = apiKey.trim();
@@ -84,9 +86,9 @@ export default async function handler(req: Request, _context: Context): Promise<
 
   try {
     const upstream = await fetch(endpoint, {
-      method: 'POST',
+      method,
       headers,
-      body: JSON.stringify(payload),
+      body: method === 'POST' ? JSON.stringify(payload ?? {}) : undefined,
     });
     const text = await upstream.text();
     return new Response(text, {

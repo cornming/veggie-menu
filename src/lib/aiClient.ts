@@ -20,11 +20,17 @@ import type {
   MenuSettings,
 } from './types';
 
+export interface AiPresetModel {
+  id: string;
+  label: string;
+}
+
 export interface AiPreset {
   id: string;
   label: string;
   baseUrl: string;
   suggestedModel: string;
+  models: AiPresetModel[];
   note: string;
 }
 
@@ -33,21 +39,35 @@ export const AI_PRESETS: AiPreset[] = [
     id: 'gemini',
     label: 'Google Gemini（免費額度優先）',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    suggestedModel: 'gemini-2.5-flash',
-    note: '可於 Google AI Studio 免費申請 API Key，支援瀏覽器直連。',
+    suggestedModel: 'gemini-4-hydrogen',
+    models: [
+      { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen（推薦・快速支援圖片）' },
+      { id: 'gemini-3.8-flash', label: 'gemini-3.8-flash（輕量快速）' },
+    ],
+    note: '可於 Google AI Studio 申請 API Key，支援瀏覽器直連；亦可點「讀取可用模型」載入最新清單。',
   },
   {
     id: 'openai',
     label: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
     suggestedModel: 'gpt-4o-mini',
+    models: [
+      { id: 'gpt-4o-mini', label: 'gpt-4o-mini（平價・支援圖片）' },
+      { id: 'gpt-4.1-mini', label: 'gpt-4.1-mini' },
+      { id: 'gpt-4.1', label: 'gpt-4.1' },
+    ],
     note: '需有 OpenAI API 儲值額度。',
   },
   {
     id: 'openrouter',
     label: 'OpenRouter',
     baseUrl: 'https://openrouter.ai/api/v1',
-    suggestedModel: 'google/gemini-2.5-flash',
+    suggestedModel: 'google/gemini-4-hydrogen',
+    models: [
+      { id: 'google/gemini-4-hydrogen', label: 'google/gemini-4-hydrogen（推薦）' },
+      { id: 'google/gemini-3.8-flash', label: 'google/gemini-3.8-flash' },
+      { id: 'openai/gpt-4o-mini', label: 'openai/gpt-4o-mini' },
+    ],
     note: '單一 Key 可切換多種模型，支援瀏覽器直接呼叫。',
   },
   {
@@ -55,13 +75,23 @@ export const AI_PRESETS: AiPreset[] = [
     label: 'Azure AI Foundry / Azure OpenAI',
     baseUrl: 'https://<資源名稱>.openai.azure.com/openai/v1',
     suggestedModel: 'gpt-4.1',
-    note: '請將 <資源名稱> 改為你的 Azure AI Foundry 資源名稱，模型名稱填寫 Deployment 名稱。',
+    models: [
+      { id: 'gpt-4.1', label: 'gpt-4.1' },
+      { id: 'gpt-4.1-mini', label: 'gpt-4.1-mini' },
+      { id: 'gpt-4o-mini', label: 'gpt-4o-mini' },
+    ],
+    note: '請將 <資源名稱> 改為你的 Azure AI Foundry 資源名稱，模型請選或輸入你的 Deployment 名稱。',
   },
   {
     id: 'ollama',
     label: 'Ollama 本機模型',
     baseUrl: 'http://localhost:11434/v1',
     suggestedModel: 'qwen2.5:7b',
+    models: [
+      { id: 'qwen2.5:7b', label: 'qwen2.5:7b' },
+      { id: 'llama3.2-vision', label: 'llama3.2-vision（支援圖片）' },
+      { id: 'gemma3:12b', label: 'gemma3:12b' },
+    ],
     note: '完全免費離線，需於本機啟動 Ollama 並允許 CORS（OLLAMA_ORIGINS=*）。',
   },
 ];
@@ -99,6 +129,92 @@ export function resolveChatEndpoint(rawBaseUrl: string): string {
   return `${baseUrl}/chat/completions`;
 }
 
+export function resolveModelsEndpoint(rawBaseUrl: string): string {
+  const baseUrl = normalizeBaseUrl(rawBaseUrl);
+  if (!baseUrl) return '';
+  if (
+    baseUrl === 'https://generativelanguage.googleapis.com' ||
+    baseUrl === 'https://generativelanguage.googleapis.com/v1beta'
+  ) {
+    return 'https://generativelanguage.googleapis.com/v1beta/openai/models';
+  }
+  if (baseUrl.endsWith('/chat/completions')) {
+    return `${baseUrl.slice(0, -'/chat/completions'.length)}/models`;
+  }
+  if (baseUrl.endsWith('/models')) return baseUrl;
+  return `${baseUrl}/models`;
+}
+
+const NON_CHAT_MODEL_RE =
+  /embedding|imagen|veo|tts|whisper|dall-e|moderation|aqa|bison|gecko|text-embedding/i;
+
+function isLocalEndpoint(baseUrl: string): boolean {
+  return baseUrl.includes('localhost') || baseUrl.includes('127.0.0.1');
+}
+
+function buildAuthHeaders(
+  apiKey: string,
+  useAzureHeader: boolean,
+  includeJsonContentType: boolean,
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (includeJsonContentType) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const trimmedKey = apiKey.trim();
+  if (trimmedKey) {
+    if (useAzureHeader) {
+      headers['api-key'] = trimmedKey;
+    } else {
+      headers.Authorization = `Bearer ${trimmedKey}`;
+    }
+  }
+  return headers;
+}
+
+async function fetchAiEndpointWithProxyFallback(params: {
+  endpoint: string;
+  method: 'GET' | 'POST';
+  apiKey: string;
+  isLocal: boolean;
+  useAzureHeader: boolean;
+  payload?: Record<string, unknown>;
+}): Promise<Response> {
+  const { endpoint, method, apiKey, isLocal, useAzureHeader, payload } = params;
+  const headers = buildAuthHeaders(apiKey, useAzureHeader, method === 'POST');
+  try {
+    return await fetch(endpoint, {
+      method,
+      headers,
+      body: method === 'POST' ? JSON.stringify(payload ?? {}) : undefined,
+    });
+  } catch (directErr) {
+    // 若瀏覽器直連遭 CORS 阻擋且目標為公開 HTTPS，自動透過無狀態 /api/ai-proxy 備援轉發（不儲存金鑰）
+    if (!isLocal && endpoint.startsWith('https://')) {
+      try {
+        return await fetch('/api/ai-proxy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            endpoint,
+            method,
+            apiKey: apiKey.trim(),
+            useAzureHeader,
+            payload,
+          }),
+        });
+      } catch (proxyErr) {
+        const msg = proxyErr instanceof Error ? proxyErr.message : String(proxyErr);
+        throw new Error(`無法連線至 AI 服務與中繼轉發端點：${msg}`);
+      }
+    }
+    const msg = directErr instanceof Error ? directErr.message : String(directErr);
+    throw new Error(
+      `無法連線至本機 AI 服務（${msg}）。若使用本機 Ollama，請確認服務已啟動並設定 OLLAMA_ORIGINS=*。`,
+    );
+  }
+}
+
 function extractJsonText(raw: string): string {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -130,25 +246,15 @@ export async function callChatCompletion(
     throw new Error('請先至「AI 設定」填寫 API Base URL。');
   }
   if (!config.model.trim()) {
-    throw new Error('請先至「AI 設定」填寫模型名稱。');
+    throw new Error('請先至「AI 設定」選擇或填寫模型名稱。');
   }
-  const isLocal = baseUrl.includes('localhost') || baseUrl.includes('127.0.0.1');
+  const isLocal = isLocalEndpoint(baseUrl);
   if (!config.apiKey.trim() && !isLocal) {
     throw new Error('請先至「AI 設定」填入 API Key（本機 Ollama 除外）。');
   }
 
   const endpoint = resolveChatEndpoint(baseUrl);
   const useAzureHeader = baseUrl.includes('.azure.com');
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (config.apiKey.trim()) {
-    if (useAzureHeader) {
-      headers['api-key'] = config.apiKey.trim();
-    } else {
-      headers.Authorization = `Bearer ${config.apiKey.trim()}`;
-    }
-  }
 
   const doRequest = async (useJsonFormat: boolean): Promise<Response> => {
     const payload: Record<string, unknown> = {
@@ -159,36 +265,14 @@ export async function callChatCompletion(
     if (useJsonFormat) {
       payload.response_format = { type: 'json_object' };
     }
-    try {
-      return await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload),
-      });
-    } catch (directErr) {
-      // 若瀏覽器直連遭 CORS 阻擋且目標為公開 HTTPS，自動透過無狀態 /api/ai-proxy 備援轉發（不儲存金鑰）
-      if (!isLocal && endpoint.startsWith('https://')) {
-        try {
-          return await fetch('/api/ai-proxy', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              endpoint,
-              apiKey: config.apiKey.trim(),
-              useAzureHeader,
-              payload,
-            }),
-          });
-        } catch (proxyErr) {
-          const msg = proxyErr instanceof Error ? proxyErr.message : String(proxyErr);
-          throw new Error(`無法連線至 AI 服務與中繼轉發端點：${msg}`);
-        }
-      }
-      const msg = directErr instanceof Error ? directErr.message : String(directErr);
-      throw new Error(
-        `無法連線至本機 AI 服務（${msg}）。若使用本機 Ollama，請確認服務已啟動並設定 OLLAMA_ORIGINS=*。`,
-      );
-    }
+    return fetchAiEndpointWithProxyFallback({
+      endpoint,
+      method: 'POST',
+      apiKey: config.apiKey,
+      isLocal,
+      useAzureHeader,
+      payload,
+    });
   };
 
   let res = await doRequest(expectJson);
@@ -213,7 +297,7 @@ export async function callChatCompletion(
       /image|vision|multimodal|content/i.test(errText)
     ) {
       throw new Error(
-        '目前設定的模型可能不支援圖片辨識（HTTP 400），建議到「AI 設定」改用支援視覺的模型（如 gpt-4.1、gpt-4o-mini 或 gemini-2.5-flash）。',
+        '目前設定的模型可能不支援圖片辨識（HTTP 400），建議到「AI 設定」改用支援視覺的模型（如 gpt-4.1、gpt-4o-mini 或 gemini-4-hydrogen）。',
       );
     }
     throw new Error(`AI 服務回應錯誤（HTTP ${res.status}）：${errText.slice(0, 200)}`);
@@ -227,6 +311,79 @@ export async function callChatCompletion(
     throw new Error('AI 回傳格式異常，找不到回覆內容。');
   }
   return content;
+}
+
+export async function fetchAvailableModels(config: AiConfig): Promise<string[]> {
+  const baseUrl = normalizeBaseUrl(config.baseUrl);
+  if (!baseUrl) {
+    throw new Error('請先至「AI 設定」填寫 API Base URL。');
+  }
+  const isLocal = isLocalEndpoint(baseUrl);
+  if (!config.apiKey.trim() && !isLocal) {
+    throw new Error('請先填入 API Key 才能讀取可用模型清單（本機 Ollama 除外）。');
+  }
+
+  const endpoint = resolveModelsEndpoint(baseUrl);
+  const useAzureHeader = baseUrl.includes('.azure.com');
+  const res = await fetchAiEndpointWithProxyFallback({
+    endpoint,
+    method: 'GET',
+    apiKey: config.apiKey,
+    isLocal,
+    useAzureHeader,
+  });
+
+  if (res.status === 401 || res.status === 403) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(
+      `API Key 驗證失敗（HTTP ${res.status}），無法讀取模型清單。${errText ? `（${errText.slice(0, 120)}）` : ''}`,
+    );
+  }
+  if (!res.ok) {
+    throw new Error(`讀取模型清單失敗（HTTP ${res.status}）`);
+  }
+
+  const data = (await res.json()) as {
+    data?: Array<{ id?: string }>;
+    models?: Array<{ id?: string; name?: string }>;
+  };
+
+  const rawItems: string[] = [];
+  if (Array.isArray(data.data)) {
+    for (const item of data.data) {
+      if (typeof item?.id === 'string') rawItems.push(item.id);
+    }
+  }
+  if (Array.isArray(data.models)) {
+    for (const item of data.models) {
+      const candidate = typeof item?.id === 'string' ? item.id : item?.name;
+      if (typeof candidate === 'string') rawItems.push(candidate);
+    }
+  }
+
+  const unique = Array.from(
+    new Set(
+      rawItems
+        .map((id) => id.trim().replace(/^models\//, ''))
+        .filter(Boolean),
+    ),
+  );
+  if (unique.length === 0) {
+    throw new Error('此 AI 服務未回傳任何可用模型。');
+  }
+
+  const filtered = unique.filter((id) => !NON_CHAT_MODEL_RE.test(id));
+  const pool = filtered.length > 0 ? filtered : unique;
+
+  return pool.sort((a, b) => {
+    const rank = (id: string) => {
+      if (id === 'gemini-4-hydrogen') return 0;
+      if (id.startsWith('gemini-4')) return 1;
+      return 2;
+    };
+    const diff = rank(a) - rank(b);
+    return diff !== 0 ? diff : a.localeCompare(b);
+  });
 }
 
 export async function testAiConnection(config: AiConfig): Promise<string> {
